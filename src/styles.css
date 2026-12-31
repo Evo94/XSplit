@@ -345,9 +345,10 @@ a { color: var(--brand); }
   border-radius: 13px; padding: 4px; gap: 4px; margin-bottom: 14px;
 }
 .segmented button {
-  flex: 1; padding: 10px 4px; border-radius: 10px;
-  font-weight: 700; font-size: 13.5px; color: var(--ink-2);
-  display: flex; align-items: center; justify-content: center; gap: 5px;
+  flex: 1; padding: 10px 3px; border-radius: 10px;
+  font-weight: 700; font-size: 12.5px; color: var(--ink-2);
+  display: flex; align-items: center; justify-content: center; gap: 4px;
+  white-space: nowrap; overflow: hidden;
 }
 .segmented button svg { width: 16px; height: 16px; }
 .segmented button.active { background: var(--surface); color: var(--brand); box-shadow: 0 2px 8px rgba(31,27,75,0.12); }

@@ -58,6 +58,7 @@ const MODE_LABELS: Record<SplitMode, string> = {
   exact: 'Importi',
   percent: 'Percentuale',
   shares: 'Quote',
+  consumption: 'A consumo',
 };
 
 function memberById(group: Group, id: string): Member | undefined {

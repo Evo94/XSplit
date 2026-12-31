@@ -337,3 +337,51 @@ describe('suggestPayer', () => {
     expect(suggestPayer(g2)).toBe('c');
   });
 });
+
+describe('consumption split (a consumo)', () => {
+  const group: Group = {
+    id: 'g1',
+    name: 'Test',
+    currency: 'EUR',
+    joinCode: 'ABC123',
+    createdAt: '2026-01-01T09:00:00.000Z',
+    members: [
+      member('a', 'Anna', '2026-01-01T09:00:00.000Z'),
+      member('b', 'Marco', '2026-01-01T09:00:00.000Z'),
+      member('c', 'Sara', '2026-01-01T09:00:00.000Z'),
+    ],
+    expenses: [],
+  };
+
+  it('splits proportionally to consumed units (5 beers of 10 = 50% of €100)', () => {
+    const shares = computeShares(
+      expense({ splitMode: 'consumption', amountCents: 10000, shares: { a: 1, b: 5, c: 4 } }),
+      group,
+    );
+    expect(shares).toEqual({ a: 1000, b: 5000, c: 4000 });
+  });
+
+  it('supports fractional units and always sums to the total', () => {
+    const shares = computeShares(
+      expense({ splitMode: 'consumption', amountCents: 10001, shares: { a: 0.5, b: 1.5, c: 1 } }),
+      group,
+    );
+    expect(Object.values(shares).reduce((sum, v) => sum + v, 0)).toBe(10001);
+    expect(shares.b).toBeGreaterThan(shares.a * 2.9);
+  });
+
+  it('rejects zero or negative consumption', () => {
+    expect(
+      validateExpense(
+        { amountCents: 1000, payerId: 'a', splitMode: 'consumption', shares: { a: 0, b: 0 }, category: 'altro' },
+        group,
+      ),
+    ).toMatch(/consumo/i);
+    expect(
+      validateExpense(
+        { amountCents: 1000, payerId: 'a', splitMode: 'consumption', shares: { a: -1, b: 2 }, category: 'altro' },
+        group,
+      ),
+    ).toMatch(/negative/i);
+  });
+});

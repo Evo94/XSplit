@@ -155,6 +155,11 @@ export function validateExpense(expense: Pick<Expense, 'amountCents' | 'splitMod
     const sum = ids.reduce((s, id) => s + (Number(expense.shares[id]) || 0), 0);
     if (sum <= 0) return 'Inserisci almeno una quota maggiore di zero.';
   }
+  if (expense.splitMode === 'consumption') {
+    const weights = ids.map((id) => Number(expense.shares[id]) || 0);
+    if (weights.some((w) => w < 0)) return 'Le unità consumate non possono essere negative.';
+    if (weights.reduce((acc, w) => acc + w, 0) <= 0) return 'Inserisci almeno un consumo maggiore di zero (es. le birre bevute).';
+  }
   return null;
 }
 

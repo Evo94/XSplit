@@ -10,7 +10,8 @@ Crea un gruppo, invita chi vuoi con **link, QR code o codice a 6 caratteri**, re
 - **Ingresso in 3 modi**: link `…/g/XXXXXX`, scansione del QR code (fotocamera o foto) oppure codice gruppo digitato a mano.
 - **Split personalizzabili** per ogni spesa:
   - *Equa* — tutti pagano la stessa cifra;
-  - *Importi* — assegni a ciascuno la cifra esatta;
+  - *Importi* — assegni a ciascuno la cifra esatta (con aiuto rapido «uno paga un importo fisso, il resto equo»);
+  - *Consumo* — assegni a ciascuno le **unità consumate** (es. birre bevute) e la spesa si divide in proporzione: €100 di birre, 5 bevute da una persona su 10 → €50 per lei;
   - *Percentuali* — assegni le percentuali (somma 100%);
   - *Quote* — pesi proporzionali (es. 1, 2, 3).
 - **Spese modificabili da tutti, con conferma del creatore**: chiunque può modificare una spesa (importo, divisione, partecipanti…), ma se non sei tu ad averla creata la modifica viene salvata come **proposta in attesa** (badge «Modifica in attesa» sulla spesa) e diventa effettiva solo quando **chi ha creato la spesa la conferma**. Il creatore vede le differenze prima/dopo e può confermare o rifiutare; chi ha proposto può ritirare la proposta. L'eliminazione è riservata al creatore.

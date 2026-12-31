@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Beer,
   Calculator,
   CheckCircle2,
   Clock,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
+  allocateEqual,
   computeShares,
   creatorOf,
   formatMoney,
@@ -30,6 +32,7 @@ import { Avatar, Sheet } from './ui.tsx';
 const MODES: { id: SplitMode; label: string; icon: typeof Equal }[] = [
   { id: 'equal', label: 'Equa', icon: Equal },
   { id: 'exact', label: 'Importi', icon: Calculator },
+  { id: 'consumption', label: 'Consumo', icon: Beer },
   { id: 'percent', label: '%', icon: Percent },
   { id: 'shares', label: 'Quote', icon: Scale },
 ];
@@ -151,7 +154,7 @@ export function ExpenseForm({
       if (formSource && m.id in formSource.shares) {
         const v = formSource.shares[m.id];
         values[m.id] = formSource.splitMode === 'exact' ? centsToInput(v) : String(v);
-      } else if (formSource?.splitMode === 'shares') {
+      } else if (formSource?.splitMode === 'shares' || formSource?.splitMode === 'consumption') {
         values[m.id] = '1';
       } else {
         values[m.id] = '';
@@ -174,6 +177,8 @@ export function ExpenseForm({
   const [categoryTouched, setCategoryTouched] = useState(Boolean(expense));
   const [included, setIncluded] = useState<Set<string>>(initialIncluded);
   const [values, setValues] = useState<Record<string, string>>(initialValues);
+  const [fixedMemberId, setFixedMemberId] = useState<string | null>(null);
+  const [fixedAmountStr, setFixedAmountStr] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -245,7 +250,7 @@ export function ExpenseForm({
         next.add(memberId);
         setValues((vals) => {
           if (vals[memberId]) return vals;
-          if (mode === 'shares') return { ...vals, [memberId]: '1' };
+          if (mode === 'shares' || mode === 'consumption') return { ...vals, [memberId]: '1' };
           if (mode === 'percent') {
             const count = next.size;
             return { ...vals, [memberId]: count ? (100 / count).toFixed(2).replace('.', ',') : '' };
@@ -273,6 +278,28 @@ export function ExpenseForm({
           next[id] = each.toFixed(2).replace('.', ',');
         }
       });
+      return next;
+    });
+  };
+
+  /** Exact-mode shortcut: one member covers a fixed amount (e.g. their own beers), the rest is split equally. */
+  const applyFixedPlusEqualRest = () => {
+    const memberId = fixedMemberId ?? [...included][0];
+    const fixedCents = parseAmountToCents(fixedAmountStr);
+    if (!memberId || !included.has(memberId)) {
+      setError('Seleziona un partecipante incluso per l’importo fisso.');
+      return;
+    }
+    if (fixedCents === null || fixedCents < 0 || fixedCents > amountCents) {
+      setError('Inserisci un importo fisso valido, non superiore al totale.');
+      return;
+    }
+    setError(null);
+    const others = [...included].filter((id) => id !== memberId);
+    const rest = allocateEqual(amountCents - fixedCents, others);
+    setValues((prev) => {
+      const next = { ...prev, [memberId]: centsToInput(fixedCents) };
+      for (const id of others) next[id] = centsToInput(rest[id] ?? 0);
       return next;
     });
   };
@@ -336,6 +363,9 @@ export function ExpenseForm({
       const diff = Math.round((100 - percentSum) * 100) / 100;
       if (diff === 0) return { text: 'Le percentuali sommano a 100% ✓', cls: 'ok' };
       return { text: `Somma attuale: ${percentSum.toFixed(2).replace('.', ',')}%`, cls: 'bad' };
+    }
+    if (mode === 'consumption') {
+      return { text: 'Inserisci le unità consumate da ciascuno (es. birre bevute: lui 5, tu 4): la spesa si divide in proporzione.', cls: 'info' };
     }
     return { text: 'Le quote definiscono le proporzioni (es. Anna 1, Marco 2 = Marco paga il doppio).', cls: 'info' };
   };
@@ -561,6 +591,45 @@ export function ExpenseForm({
         </button>
       )}
 
+      {mode === 'exact' && amountCents > 0 && included.size > 1 && (
+        <div className="card" style={{ padding: 12, marginBottom: 12, background: 'var(--surface-2)' }}>
+          <p style={{ margin: '0 0 8px', fontSize: 13.5, fontWeight: 700 }}>
+            Uno paga un importo fisso, il resto equo tra gli altri
+          </p>
+          <p className="small-note" style={{ margin: '0 0 10px' }}>
+            Es. lui da solo ha bevuto €50 di birre: fissa €50 per lui e il resto si divide in parti uguali.
+          </p>
+          <div className="flex-gap" style={{ alignItems: 'stretch' }}>
+            <select
+              className="input"
+              aria-label="Membro con importo fisso"
+              value={fixedMemberId ?? [...included][0] ?? ''}
+              onChange={(e) => setFixedMemberId(e.target.value)}
+            >
+              {[...included].map((id) => {
+                const m = group.members.find((mm) => mm.id === id);
+                return (
+                  <option key={id} value={id}>
+                    {m?.name ?? '?'}
+                  </option>
+                );
+              })}
+            </select>
+            <input
+              className="input"
+              inputMode="decimal"
+              placeholder="Importo fisso"
+              aria-label="Importo fisso"
+              value={fixedAmountStr}
+              onChange={(e) => setFixedAmountStr(e.target.value)}
+            />
+            <button type="button" className="btn btn-teal btn-sm" style={{ flex: 'none' }} onClick={applyFixedPlusEqualRest}>
+              Applica
+            </button>
+          </div>
+        </div>
+      )}
+
       <div>
         {group.members.map((member) => {
           const isIncluded = included.has(member.id);
@@ -593,7 +662,7 @@ export function ExpenseForm({
                       onChange={(e) => setValue(member.id, e.target.value)}
                     />
                   </div>
-                  <span className="psuffix">{mode === 'exact' ? group.currency : mode === 'percent' ? '%' : 'quote'}</span>
+                  <span className="psuffix">{mode === 'exact' ? group.currency : mode === 'percent' ? '%' : mode === 'consumption' ? 'unità' : 'quote'}</span>
                 </div>
               )}
               {isIncluded && previewShares[member.id] !== undefined && (
