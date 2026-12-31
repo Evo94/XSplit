@@ -1,0 +1,19 @@
+{
+  "name": "XSplit — Dividi le spese",
+  "short_name": "XSplit",
+  "description": "Dividi le spese tra amici con link, QR o codice. Divisione equa o personalizzata.",
+  "lang": "it",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f7fb",
+  "theme_color": "#4f46e5",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
