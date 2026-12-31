@@ -1,4 +1,4 @@
-export type SplitMode = 'equal' | 'exact' | 'percent' | 'shares' | 'consumption';
+export type SplitMode = 'equal' | 'exact' | 'percent' | 'shares';
 
 export type ExpenseCategory =
   | 'ristorante'
@@ -55,7 +55,6 @@ export interface Expense {
    * exact: amount in cents
    * percent: percentage (0..100)
    * shares: arbitrary positive weight
-   * consumption: consumption units (e.g. beers) — amount split proportionally to units
    */
   shares: Record<string, number>;
   createdAt: string;

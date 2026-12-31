@@ -134,7 +134,51 @@ export function computeShares(expense: Expense, group: Group): Record<string, nu
   return allocateWeighted(expense.amountCents, Object.fromEntries(ids.map((id) => [id, Number(expense.shares[id]) || 0])));
 }
 
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+/** Splits 100% equally among the given ids (2-decimal rounding, last id absorbs the remainder). */
+export function equalPercents(ids: string[]): Record<string, number> {
+  const result: Record<string, number> = {};
+  if (!ids.length) return result;
+  const base = Math.floor(10000 / ids.length) / 100;
+  ids.forEach((id, i) => {
+    result[id] = i === ids.length - 1 ? round2(100 - base * (ids.length - 1)) : base;
+  });
+  return result;
+}
+
+/**
+ * Auto-balance for percent editing ("Equa" setting): after one participant's
+ * percentage changes, the remaining percentage is redistributed equally among
+ * the other included participants, so the total always stays at 100%.
+ * Pure autocompletion aid — forcing nothing, the user can still type freely.
+ */
+export function equalizeOthersPercent(
+  current: Record<string, number>,
+  includedIds: string[],
+  changedId: string,
+  changedValue: number,
+): Record<string, number> {
+  const result: Record<string, number> = { ...current };
+  const clamped = round2(Math.min(100, Math.max(0, Number.isFinite(changedValue) ? changedValue : 0)));
+  result[changedId] = clamped;
+  const others = includedIds.filter((id) => id !== changedId);
+  if (!others.length) {
+    result[changedId] = 100;
+    return result;
+  }
+  const remaining = round2(100 - clamped);
+  const base = Math.floor((remaining * 100) / others.length) / 100;
+  others.forEach((id, i) => {
+    result[id] = i === others.length - 1 ? round2(remaining - base * (others.length - 1)) : base;
+  });
+  return result;
+}
+
+const SPLIT_MODES: SplitMode[] = ['equal', 'exact', 'percent', 'shares'];
+
 export function validateExpense(expense: Pick<Expense, 'amountCents' | 'splitMode' | 'shares' | 'payerId' | 'category'>, group: Group): string | null {
+  if (!SPLIT_MODES.includes(expense.splitMode)) return 'Modalità di divisione non valida.';
   const ids = Object.keys(expense.shares);
   if (!ids.length) return 'Seleziona almeno una persona tra cui dividere la spesa.';
   if (!group.members.some((m) => m.id === expense.payerId)) return 'Seleziona chi ha pagato.';
@@ -154,11 +198,6 @@ export function validateExpense(expense: Pick<Expense, 'amountCents' | 'splitMod
   if (expense.splitMode === 'shares') {
     const sum = ids.reduce((s, id) => s + (Number(expense.shares[id]) || 0), 0);
     if (sum <= 0) return 'Inserisci almeno una quota maggiore di zero.';
-  }
-  if (expense.splitMode === 'consumption') {
-    const weights = ids.map((id) => Number(expense.shares[id]) || 0);
-    if (weights.some((w) => w < 0)) return 'Le unità consumate non possono essere negative.';
-    if (weights.reduce((acc, w) => acc + w, 0) <= 0) return 'Inserisci almeno un consumo maggiore di zero (es. le birre bevute).';
   }
   return null;
 }

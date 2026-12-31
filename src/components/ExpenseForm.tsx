@@ -1,6 +1,5 @@
 import {
   AlertTriangle,
-  Beer,
   Calculator,
   CheckCircle2,
   Clock,
@@ -8,6 +7,7 @@ import {
   Equal,
   Percent,
   Scale,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   UserPlus,
@@ -16,6 +16,8 @@ import { useMemo, useState } from 'react';
 import {
   allocateEqual,
   computeShares,
+  equalPercents,
+  equalizeOthersPercent,
   creatorOf,
   formatMoney,
   getLateJoiners,
@@ -32,13 +34,16 @@ import { Avatar, Sheet } from './ui.tsx';
 const MODES: { id: SplitMode; label: string; icon: typeof Equal }[] = [
   { id: 'equal', label: 'Equa', icon: Equal },
   { id: 'exact', label: 'Importi', icon: Calculator },
-  { id: 'consumption', label: 'Consumo', icon: Beer },
   { id: 'percent', label: '%', icon: Percent },
   { id: 'shares', label: 'Quote', icon: Scale },
 ];
 
 function centsToInput(cents: number): string {
   return (cents / 100).toFixed(2).replace('.', ',');
+}
+
+function fmtPercent(value: number): string {
+  return value.toFixed(2).replace('.', ',');
 }
 
 export function ExpenseForm({
@@ -154,7 +159,7 @@ export function ExpenseForm({
       if (formSource && m.id in formSource.shares) {
         const v = formSource.shares[m.id];
         values[m.id] = formSource.splitMode === 'exact' ? centsToInput(v) : String(v);
-      } else if (formSource?.splitMode === 'shares' || formSource?.splitMode === 'consumption') {
+      } else if (formSource?.splitMode === 'shares') {
         values[m.id] = '1';
       } else {
         values[m.id] = '';
@@ -177,6 +182,7 @@ export function ExpenseForm({
   const [categoryTouched, setCategoryTouched] = useState(Boolean(expense));
   const [included, setIncluded] = useState<Set<string>>(initialIncluded);
   const [values, setValues] = useState<Record<string, string>>(initialValues);
+  const [balanceSetting, setBalanceSetting] = useState<'equa' | 'personalizzata'>('equa');
   const [fixedMemberId, setFixedMemberId] = useState<string | null>(null);
   const [fixedAmountStr, setFixedAmountStr] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -244,19 +250,21 @@ export function ExpenseForm({
   const toggleIncluded = (memberId: string) => {
     setIncluded((prev) => {
       const next = new Set(prev);
-      if (next.has(memberId)) {
-        next.delete(memberId);
-      } else {
-        next.add(memberId);
-        setValues((vals) => {
-          if (vals[memberId]) return vals;
-          if (mode === 'shares' || mode === 'consumption') return { ...vals, [memberId]: '1' };
-          if (mode === 'percent') {
-            const count = next.size;
-            return { ...vals, [memberId]: count ? (100 / count).toFixed(2).replace('.', ',') : '' };
-          }
-          return vals;
-        });
+      const adding = !next.has(memberId);
+      if (adding) next.add(memberId);
+      else next.delete(memberId);
+      if (mode === 'percent') {
+        if (balanceSetting === 'equa') {
+          const eq = equalPercents([...next]);
+          setValues((vals) => ({
+            ...vals,
+            ...Object.fromEntries(Object.entries(eq).map(([k, v]) => [k, fmtPercent(v)])),
+          }));
+        } else if (adding) {
+          setValues((vals) => (vals[memberId] ? vals : { ...vals, [memberId]: '' }));
+        }
+      } else if (adding && mode === 'shares') {
+        setValues((vals) => (vals[memberId] ? vals : { ...vals, [memberId]: '1' }));
       }
       return next;
     });
@@ -267,19 +275,41 @@ export function ExpenseForm({
   const equalizePercents = () => {
     const ids = [...included];
     if (!ids.length) return;
-    const each = Math.floor((100 / ids.length) * 100) / 100;
+    const eq = equalPercents(ids);
+    setValues((prev) => ({
+      ...prev,
+      ...Object.fromEntries(Object.entries(eq).map(([k, v]) => [k, fmtPercent(v)])),
+    }));
+  };
+
+  /** Percent input handler: in "Equa" mode the others adapt automatically (total always 100%). */
+  const handlePercentChange = (memberId: string, raw: string) => {
     setValues((prev) => {
-      const next = { ...prev };
-      ids.forEach((id, i) => {
-        if (i === ids.length - 1) {
-          const others = each * (ids.length - 1);
-          next[id] = (100 - others).toFixed(2).replace('.', ',');
-        } else {
-          next[id] = each.toFixed(2).replace('.', ',');
-        }
-      });
-      return next;
+      const parsed = Number(raw.replace(',', '.'));
+      if (balanceSetting !== 'equa' || raw.trim() === '' || !Number.isFinite(parsed)) {
+        return { ...prev, [memberId]: raw };
+      }
+      const current: Record<string, number> = {};
+      for (const id of included) current[id] = Number((prev[id] ?? '').replace(',', '.')) || 0;
+      const next = equalizeOthersPercent(current, [...included], memberId, parsed);
+      const merged = { ...prev, [memberId]: raw };
+      for (const [id, v] of Object.entries(next)) {
+        if (id !== memberId) merged[id] = fmtPercent(v);
+      }
+      return merged;
     });
+  };
+
+  const handleModeChange = (nextMode: SplitMode) => {
+    setMode(nextMode);
+    if (nextMode === 'percent' && balanceSetting === 'equa' && included.size > 0) {
+      equalizePercents();
+    }
+  };
+
+  const handleBalanceSetting = (next: 'equa' | 'personalizzata') => {
+    setBalanceSetting(next);
+    if (next === 'equa' && mode === 'percent') equalizePercents();
   };
 
   /** Exact-mode shortcut: one member covers a fixed amount (e.g. their own beers), the rest is split equally. */
@@ -363,9 +393,6 @@ export function ExpenseForm({
       const diff = Math.round((100 - percentSum) * 100) / 100;
       if (diff === 0) return { text: 'Le percentuali sommano a 100% ✓', cls: 'ok' };
       return { text: `Somma attuale: ${percentSum.toFixed(2).replace('.', ',')}%`, cls: 'bad' };
-    }
-    if (mode === 'consumption') {
-      return { text: 'Inserisci le unità consumate da ciascuno (es. birre bevute: lui 5, tu 4): la spesa si divide in proporzione.', cls: 'info' };
     }
     return { text: 'Le quote definiscono le proporzioni (es. Anna 1, Marco 2 = Marco paga il doppio).', cls: 'info' };
   };
@@ -578,7 +605,7 @@ export function ExpenseForm({
             role="tab"
             aria-selected={mode === id}
             className={mode === id ? 'active' : ''}
-            onClick={() => setMode(id)}
+            onClick={() => handleModeChange(id)}
           >
             <Icon /> {label}
           </button>
@@ -586,9 +613,38 @@ export function ExpenseForm({
       </div>
 
       {mode === 'percent' && (
-        <button type="button" className="btn btn-teal btn-sm mb0" onClick={equalizePercents} style={{ marginBottom: 10 }}>
-          <Sparkles /> Percentuali eque tra i selezionati
-        </button>
+        <>
+          <div className="segmented" style={{ marginBottom: 8 }} role="tablist" aria-label="Bilanciamento percentuali">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={balanceSetting === 'equa'}
+              className={balanceSetting === 'equa' ? 'active' : ''}
+              onClick={() => handleBalanceSetting('equa')}
+            >
+              <Equal /> Equa (automatica)
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={balanceSetting === 'personalizzata'}
+              className={balanceSetting === 'personalizzata' ? 'active' : ''}
+              onClick={() => handleBalanceSetting('personalizzata')}
+            >
+              <SlidersHorizontal /> Personalizzata
+            </button>
+          </div>
+          <p className="small-note" style={{ margin: '0 0 10px' }}>
+            {balanceSetting === 'equa'
+              ? 'Modificando una percentuale, le altre si adattano restando uguali tra loro: il totale è sempre 100% e accanto a ciascuno vedi subito l’importo €.'
+              : 'Nessun automatismo: imposta tu le percentuali a mano (il totale deve fare 100%).'}
+          </p>
+          {balanceSetting === 'personalizzata' && (
+            <button type="button" className="btn btn-teal btn-sm mb0" onClick={equalizePercents} style={{ marginBottom: 10 }}>
+              <Sparkles /> Percentuali eque tra i selezionati
+            </button>
+          )}
+        </>
       )}
 
       {mode === 'exact' && amountCents > 0 && included.size > 1 && (
@@ -659,10 +715,14 @@ export function ExpenseForm({
                       aria-label={`Valore per ${member.name}`}
                       placeholder="0"
                       value={values[member.id] ?? ''}
-                      onChange={(e) => setValue(member.id, e.target.value)}
+                      onChange={(e) =>
+                        mode === 'percent'
+                          ? handlePercentChange(member.id, e.target.value)
+                          : setValue(member.id, e.target.value)
+                      }
                     />
                   </div>
-                  <span className="psuffix">{mode === 'exact' ? group.currency : mode === 'percent' ? '%' : mode === 'consumption' ? 'unità' : 'quote'}</span>
+                  <span className="psuffix">{mode === 'exact' ? group.currency : mode === 'percent' ? '%' : 'quote'}</span>
                 </div>
               )}
               {isIncluded && previewShares[member.id] !== undefined && (

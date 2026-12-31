@@ -10,9 +10,8 @@ Crea un gruppo, invita chi vuoi con **link, QR code o codice a 6 caratteri**, re
 - **Ingresso in 3 modi**: link `…/g/XXXXXX`, scansione del QR code (fotocamera o foto) oppure codice gruppo digitato a mano.
 - **Split personalizzabili** per ogni spesa:
   - *Equa* — tutti pagano la stessa cifra;
-  - *Importi* — assegni a ciascuno la cifra esatta (con aiuto rapido «uno paga un importo fisso, il resto equo»);
-  - *Consumo* — assegni a ciascuno le **unità consumate** (es. birre bevute) e la spesa si divide in proporzione: €100 di birre, 5 bevute da una persona su 10 → €50 per lei;
-  - *Percentuali* — assegni le percentuali (somma 100%);
+  - *Importi* — assegni a ciascuno la cifra esatta (con aiuto rapido «uno paga un importo fisso, il resto equo»: es. lui si è preso €50 di birre da solo e il resto si divide equamente);
+  - *Percentuali* — assegni le percentuali con **anteprima € per persona** in tempo reale. Impostazione **Equa (automatica, predefinita)**: modificando una % le altre si adattano restando uguali tra loro, totale sempre 100%; **Personalizzata**: nessun automatismo, valori a mano. L'impostazione è solo un autocompletamento dell'inserimento e non forza mai i valori;
   - *Quote* — pesi proporzionali (es. 1, 2, 3).
 - **Spese modificabili da tutti, con conferma del creatore**: chiunque può modificare una spesa (importo, divisione, partecipanti…), ma se non sei tu ad averla creata la modifica viene salvata come **proposta in attesa** (badge «Modifica in attesa» sulla spesa) e diventa effettiva solo quando **chi ha creato la spesa la conferma**. Il creatore vede le differenze prima/dopo e può confermare o rifiutare; chi ha proposto può ritirare la proposta. L'eliminazione è riservata al creatore.
 - **Categorie spesa** (Cibo e ristoranti, Alimentari, Trasporti, Alloggio, Bollette, Shopping, Salute, Divertimento, Altro): suggerimento automatico mentre scrivi la descrizione, filtro per categoria e riepilogo con barre colorate nella scheda Saldi.
