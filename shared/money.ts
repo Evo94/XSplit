@@ -173,14 +173,15 @@ export function getBalances(group: Group): Record<string, number> {
 }
 
 /** Greedy min-transfer settlement from debtors to creditors. */
-export function simplifyDebts(balances: Record<string, number>): Debt[] {
-  const debtors = Object.entries(balances)
-    .filter(([, v]) => v < 0)
-    .map(([id, v]) => ({ id, amount: -v }))
+/** Settles a list of signed balances with the classic greedy largest-first algorithm. */
+function greedySettle(entries: { id: string; v: number }[]): Debt[] {
+  const debtors = entries
+    .filter((e) => e.v < 0)
+    .map((e) => ({ id: e.id, amount: -e.v }))
     .sort((a, b) => b.amount - a.amount);
-  const creditors = Object.entries(balances)
-    .filter(([, v]) => v > 0)
-    .map(([id, v]) => ({ id, amount: v }))
+  const creditors = entries
+    .filter((e) => e.v > 0)
+    .map((e) => ({ id: e.id, amount: e.v }))
     .sort((a, b) => b.amount - a.amount);
 
   const debts: Debt[] = [];
@@ -195,6 +196,97 @@ export function simplifyDebts(balances: Record<string, number>): Debt[] {
     if (creditors[j].amount === 0) j++;
   }
   return debts;
+}
+
+/**
+ * Settles balances with the minimum possible number of money movements.
+ *
+ * Transfers = (non-zero balances) - (number of independent zero-sum subsets),
+ * so minimizing movements means partitioning members into the maximum number
+ * of zero-sum groups. For up to 14 non-zero balances this is solved exactly
+ * with a subset DP; larger groups fall back to the greedy algorithm (still
+ * correct, just possibly one or two transfers above the optimum).
+ */
+export function simplifyDebts(balances: Record<string, number>): Debt[] {
+  const entries = Object.entries(balances)
+    .filter(([, v]) => v !== 0)
+    .map(([id, v]) => ({ id, v }));
+  if (!entries.length) return [];
+
+  const total = entries.reduce((sum, e) => sum + e.v, 0);
+  if (total !== 0 || entries.length > 14) return greedySettle(entries);
+
+  const n = entries.length;
+  const size = 1 << n;
+  const maskSums = new Float64Array(size);
+  for (let mask = 1; mask < size; mask++) {
+    const lsb = mask & -mask;
+    const bit = Math.log2(lsb);
+    maskSums[mask] = maskSums[mask ^ lsb] + entries[bit].v;
+  }
+  const zeroMasks: number[] = [];
+  for (let mask = 1; mask < size; mask++) if (maskSums[mask] === 0) zeroMasks.push(mask);
+
+  const memo = new Map<number, number>();
+  const choice = new Map<number, number>();
+  const solve = (mask: number): number => {
+    if (mask === 0) return 0;
+    const hit = memo.get(mask);
+    if (hit !== undefined) return hit;
+    const lsb = mask & -mask; // always include the lowest member to avoid redundant partitions
+    let best = 0;
+    let bestSub = mask;
+    for (const sub of zeroMasks) {
+      if ((sub & mask) !== sub) continue;
+      if (!(sub & lsb)) continue;
+      const value = 1 + solve(mask ^ sub);
+      if (value > best) {
+        best = value;
+        bestSub = sub;
+      }
+    }
+    memo.set(mask, best);
+    choice.set(mask, bestSub);
+    return best;
+  };
+
+  const full = size - 1;
+  solve(full);
+  const subsets: number[] = [];
+  for (let rest = full; rest !== 0; ) {
+    const sub = choice.get(rest) ?? rest;
+    subsets.push(sub);
+    rest ^= sub;
+  }
+  return subsets.flatMap((mask) =>
+    greedySettle(entries.filter((_, i) => (mask & (1 << i)) !== 0)),
+  );
+}
+
+/**
+ * Smart payer suggestion: the active member with the lowest balance (the one
+ * who currently owes the most, if any). If they front the next expense, their
+ * debt shrinks immediately and fewer money movements are needed overall.
+ * Ties resolve to the earliest member. Optionally ignores one expense (e.g.
+ * the one being edited).
+ */
+export function suggestPayer(group: Group, excludeExpenseId?: string): string | null {
+  const source =
+    excludeExpenseId && group.expenses.some((e) => e.id === excludeExpenseId)
+      ? { ...group, expenses: group.expenses.filter((e) => e.id !== excludeExpenseId) }
+      : group;
+  const balances = getBalances(source);
+  let best: string | null = null;
+  let bestBalance = Infinity;
+  for (const m of group.members) {
+    if (!m.active) continue;
+    const bal = balances[m.id] ?? 0;
+    if (bal < bestBalance) {
+      bestBalance = bal;
+      best = m.id;
+    }
+  }
+  return best;
 }
 
 /** The member who created the expense (falls back to the payer for legacy records). */

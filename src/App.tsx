@@ -1042,6 +1042,12 @@ function GroupScreen({
         {tab === 'balances' && (
           <>
             <h2 className="section-title" style={{ marginTop: 4 }}>Chi deve dare a chi</h2>
+            {debts.length > 0 && (
+              <p className="small-note" style={{ margin: '-4px 4px 10px' }}>
+                ⚡ Algoritmo smart: bastano <strong style={{ color: 'var(--ink)' }}>{debts.length} movimenti</strong> (il minimo
+                possibile) per saldare tutto il gruppo.
+              </p>
+            )}
             {debts.length === 0 && (
               <div className="empty">
                 <Wallet />

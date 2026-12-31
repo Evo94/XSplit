@@ -18,6 +18,7 @@ import {
   formatMoney,
   getLateJoiners,
   parseAmountToCents,
+  suggestPayer,
   todayISO,
   validateExpense,
 } from '../../shared/money.js';
@@ -111,6 +112,23 @@ export function ExpenseForm({
     return lines;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expense, pending, group]);
+  // Creator (and the proposer) review/edit the pending proposal values directly in the form.
+  const formSource = useMemo(() => {
+    if (expense && pending && (isCreator || isProposer)) {
+      return {
+        description: pending.description,
+        amountCents: pending.amountCents,
+        payerId: pending.payerId,
+        date: pending.date,
+        category: pending.category,
+        splitMode: pending.splitMode,
+        shares: pending.shares,
+      };
+    }
+    return expense;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expense, pending]);
+
   const lateJoiners = useMemo(
     () => (expense ? getLateJoiners(group, expense) : []),
     [expense, group],
@@ -118,9 +136,9 @@ export function ExpenseForm({
   const lateIds = useMemo(() => new Set(lateJoiners.map((m) => m.id)), [lateJoiners]);
 
   const initialIncluded = useMemo(() => {
-    if (expense) {
-      const set = new Set(Object.keys(expense.shares));
-      if (expense.splitMode === 'equal') lateJoiners.forEach((m) => set.add(m.id));
+    if (formSource) {
+      const set = new Set(Object.keys(formSource.shares));
+      if (formSource.splitMode === 'equal') lateJoiners.forEach((m) => set.add(m.id));
       return set;
     }
     return new Set(group.members.filter((m) => m.active).map((m) => m.id));
@@ -130,10 +148,10 @@ export function ExpenseForm({
   const initialValues = useMemo(() => {
     const values: Record<string, string> = {};
     for (const m of group.members) {
-      if (expense && m.id in expense.shares) {
-        const v = expense.shares[m.id];
-        values[m.id] = expense.splitMode === 'exact' ? centsToInput(v) : String(v);
-      } else if (expense?.splitMode === 'shares') {
+      if (formSource && m.id in formSource.shares) {
+        const v = formSource.shares[m.id];
+        values[m.id] = formSource.splitMode === 'exact' ? centsToInput(v) : String(v);
+      } else if (formSource?.splitMode === 'shares') {
         values[m.id] = '1';
       } else {
         values[m.id] = '';
@@ -142,17 +160,17 @@ export function ExpenseForm({
     return values;
   }, [expense, group.members]);
 
-  const [description, setDescription] = useState(expense?.description ?? '');
-  const [amountStr, setAmountStr] = useState(expense ? centsToInput(expense.amountCents) : '');
+  const [description, setDescription] = useState(formSource?.description ?? '');
+  const [amountStr, setAmountStr] = useState(formSource ? centsToInput(formSource.amountCents) : '');
   const [payerId, setPayerId] = useState(
-    expense?.payerId ??
+    formSource?.payerId ??
       (currentMemberId && group.members.some((m) => m.id === currentMemberId)
         ? currentMemberId
         : group.members.find((m) => m.active)?.id ?? group.members[0]?.id ?? ''),
   );
-  const [date, setDate] = useState(expense?.date ?? todayISO());
-  const [mode, setMode] = useState<SplitMode>(expense?.splitMode ?? 'equal');
-  const [category, setCategory] = useState<ExpenseCategory>(expense?.category ?? 'altro');
+  const [date, setDate] = useState(formSource?.date ?? todayISO());
+  const [mode, setMode] = useState<SplitMode>(formSource?.splitMode ?? 'equal');
+  const [category, setCategory] = useState<ExpenseCategory>(formSource?.category ?? 'altro');
   const [categoryTouched, setCategoryTouched] = useState(Boolean(expense));
   const [included, setIncluded] = useState<Set<string>>(initialIncluded);
   const [values, setValues] = useState<Record<string, string>>(initialValues);
@@ -160,6 +178,9 @@ export function ExpenseForm({
   const [saving, setSaving] = useState(false);
 
   const amountCents = parseAmountToCents(amountStr) ?? 0;
+
+  const suggestedPayerId = useMemo(() => (!editing ? suggestPayer(group) : null), [editing, group]);
+  const suggestedPayer = suggestedPayerId ? group.members.find((m) => m.id === suggestedPayerId) : undefined;
 
   const buildShares = (): Record<string, number> => {
     const shares: Record<string, number> = {};
@@ -331,7 +352,7 @@ export function ExpenseForm({
             Annulla
           </button>
           <button type="button" className="btn btn-primary" onClick={() => void handleSave()} disabled={saving}>
-            {saving ? 'Salvataggio…' : editing ? (isCreator ? 'Salva modifiche' : 'Proponi modifica') : 'Aggiungi spesa'}
+            {saving ? 'Salvataggio…' : editing ? (isCreator && pending ? 'Salva la tua versione' : isCreator ? 'Salva modifiche' : 'Proponi modifica') : 'Aggiungi spesa'}
           </button>
         </>
       }
@@ -374,6 +395,10 @@ export function ExpenseForm({
             <p style={{ margin: '0 0 10px', fontSize: 13.5, color: '#78350f' }}>La proposta non cambia valori rispetto alla spesa attuale.</p>
           )}
           {isCreator ? (
+            <>
+            <p style={{ margin: '0 0 10px', fontSize: 13.5, color: '#92400e' }}>
+              Puoi anche modificare i campi qui sotto e poi salvare: verrà applicata la tua versione. Il pulsante conferma applica la proposta così com'è.
+            </p>
             <div className="flex-gap">
               <button
                 type="button"
@@ -392,6 +417,7 @@ export function ExpenseForm({
                 <CheckCircle2 /> {proposalBusy ? 'Attendo…' : 'Conferma e applica'}
               </button>
             </div>
+            </>
           ) : isProposer ? (
             <button
               type="button"
@@ -490,6 +516,20 @@ export function ExpenseForm({
               </option>
             ))}
           </select>
+          {!editing && suggestedPayer && suggestedPayerId !== payerId && (
+            <p className="small-note" style={{ marginTop: 6 }}>
+              💡 Smart: se paga <strong>{suggestedPayer.name}</strong> (attualmente in debito), servono meno movimenti per
+              saldare tutto.{' '}
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ padding: '2px 10px', fontSize: 12.5, verticalAlign: 'middle' }}
+                onClick={() => setPayerId(suggestedPayerId!)}
+              >
+                Usa suggerimento
+              </button>
+            </p>
+          )}
         </div>
         <div className="field">
           <label htmlFor="exp-date">Data</label>

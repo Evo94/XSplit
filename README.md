@@ -17,7 +17,7 @@ Crea un gruppo, invita chi vuoi con **link, QR code o codice a 6 caratteri**, re
 - **Categorie spesa** (Cibo e ristoranti, Alimentari, Trasporti, Alloggio, Bollette, Shopping, Salute, Divertimento, Altro): suggerimento automatico mentre scrivi la descrizione, filtro per categoria e riepilogo con barre colorate nella scheda Saldi.
 - **Pulsanti con palette a 5 colori morbidi** (viola, teal, cielo, rosa, âmbra) per distinguere le azioni principali.
 - **Nuovi membri inclusi a posteriori**: l'app segnala le spese precedenti che escludono chi è arrivato dopo e permette di includerlo con un tocco (automaticamente per le spese eque, manualmente per quelle personalizzate).
-- **Saldi chiari**: banner personale ("gli altri ti devono €X" / "devi €X"), elenco debiti semplificato ("Anna → Marco €12") calcolato con il minimo numero di bonifici, saldo per membro.
+- **Saldi chiari**: banner personale ("gli altri ti devono €X" / "devi €X"), elenco debiti semplificato ("Anna → Marco €12") calcolato con un **algoritmo esatto del minimo numero di movimenti** (DP sui sottoinsiemi a somma zero; greedy per gruppi molto grandi), saldo per membro.
 - **Gestione membri**: rinomina, disattiva/riattiva senza perdere la cronologia, seleziona «chi sei» al primo accesso.
 - **Notifiche push** (Web Push/VAPID): quando qualcuno aggiunge, modifica o elimina una spesa — o un nuovo membro entra nel gruppo — gli altri dispositivi ricevono un avviso. In più, la scheda **Attività recenti** (icona storia nella pagina del gruppo) mostra la cronologia eventi.
 - **PWA installabile** su Android/iPhone dal browser, più **app Android nativa** (Capacitor) con scanner QR da fotocamera.
@@ -166,8 +166,17 @@ Il comportamento è lo stesso su web, Android e API:
 
 Il creatore riceve una **notifica push** quando arriva una proposta e vede nel form della spesa
 l'elenco delle differenze (importo, pagatore, quote per persona) con i pulsanti **Conferma e applica**
-o **Rifiuta**. Anche l'inclusione in blocco dei membri arrivati dopo genera proposte per le spese
-create da altri.
+o **Rifiuta**. Può anche **modificare i valori proposti prima di confermare**: aprendo la spesa i campi
+sono già pre-compilati con la proposta; correggendoli e salvando («Salva la tua versione») viene
+applicata la versione del creatore, mentre «Conferma e applica» accetta la proposta così com'è.
+Le proposte **restano salvate indefinitamente** (nessuna scadenza automatica): decidono solo
+creatore (conferma/rifiuto) e proponente (ritiro). Anche l'inclusione in blocco dei membri arrivati
+dopo genera proposte per le spese create da altri.
+
+In creazione, un suggerimento **smart** indica chi conviene far pagare (il membro con il saldo più
+basso, cioè chi deve di più): anticipando lui la spesa, i movimenti necessari per saldare tutto
+sono meno. Nella scheda Saldi, l'elenco «Chi deve dare a chi» mostra sempre il numero **minimo
+possibile** di movimenti calcolato dall'algoritmo esatto.
 
 ## 🧮 Chi arriva dopo: includerlo nelle spese vecchie
 

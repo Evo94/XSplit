@@ -11,6 +11,7 @@ import {
   includeMembersInExpense,
   parseAmountToCents,
   simplifyDebts,
+  suggestPayer,
   validateExpense,
 } from './money.js';
 import type { Expense, Group, Member } from './types.js';
@@ -264,5 +265,75 @@ describe('creator confirmation workflow helpers', () => {
     expect(applied.amountCents).toBe(5000);
     expect(applied.createdBy).toBe('a');
     expect(applied.pendingEdit).toBeNull();
+  });
+});
+
+describe('optimal settlement (minimum money movements)', () => {
+  it('finds the 3-transfer optimum where greedy largest-first needs 4', () => {
+    // Zero-sum groups {C,D} and {A,B,E}: optimum = (2-1) + (3-1) = 3 transfers.
+    const balances = { a: 200, b: 300, c: 400, d: -400, e: -500 };
+    const debts = simplifyDebts(balances);
+    expect(debts).toHaveLength(3);
+
+    // Applying the transfers must zero every balance.
+    const after: Record<string, number> = { ...balances };
+    for (const d of debts) {
+      after[d.from] += d.amountCents;
+      after[d.to] -= d.amountCents;
+    }
+    expect(Object.values(after).every((v) => v === 0)).toBe(true);
+  });
+
+  it('pairs offsetting balances in one transfer each', () => {
+    const debts = simplifyDebts({ a: 500, b: -500, c: 300, d: -300 });
+    expect(debts).toHaveLength(2);
+  });
+
+  it('still settles correctly with many members (greedy fallback)', () => {
+    const balances: Record<string, number> = {};
+    for (let i = 0; i < 16; i++) balances[`m${i}`] = (i % 2 === 0 ? 1 : -1) * (100 + i * 37);
+    // Force the sum to zero
+    const sum = Object.values(balances).reduce((acc, v) => acc + v, 0);
+    balances.m0 -= sum;
+    const debts = simplifyDebts(balances);
+    const after: Record<string, number> = { ...balances };
+    for (const d of debts) {
+      after[d.from] += d.amountCents;
+      after[d.to] -= d.amountCents;
+    }
+    expect(Object.values(after).every((v) => v === 0)).toBe(true);
+    expect(debts.length).toBeLessThanOrEqual(15);
+  });
+});
+
+describe('suggestPayer', () => {
+  const group: Group = {
+    id: 'g1',
+    name: 'Test',
+    currency: 'EUR',
+    joinCode: 'ABC123',
+    createdAt: '2026-01-01T09:00:00.000Z',
+    members: [
+      member('a', 'Anna', '2026-01-01T09:00:00.000Z'),
+      member('b', 'Marco', '2026-01-01T09:00:00.000Z'),
+      member('c', 'Sara', '2026-01-01T09:00:00.000Z'),
+    ],
+    expenses: [expense({})], // Anna paid 3000 split equally -> a +2000, b -1000, c -1000
+  };
+
+  it('suggests the member who owes the most (first on ties)', () => {
+    expect(suggestPayer(group)).toBe('b');
+  });
+
+  it('ignores the excluded expense when re-suggesting for an edit', () => {
+    expect(suggestPayer(group, 'e1')).toBe('a'); // all zero -> first active member
+  });
+
+  it('skips inactive members', () => {
+    const g2: Group = {
+      ...group,
+      members: group.members.map((m) => (m.id === 'b' ? { ...m, active: false } : m)),
+    };
+    expect(suggestPayer(g2)).toBe('c');
   });
 });
