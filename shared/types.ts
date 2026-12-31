@@ -19,6 +19,22 @@ export interface Member {
   active: boolean;
 }
 
+/** A proposed edit to an expense, awaiting confirmation by the expense creator. */
+export interface ExpenseProposal {
+  description: string;
+  amountCents: number;
+  payerId: string;
+  /** ISO date (YYYY-MM-DD) */
+  date: string;
+  category: ExpenseCategory;
+  splitMode: SplitMode;
+  shares: Record<string, number>;
+  /** Member id who proposed the change */
+  proposedBy: string;
+  /** ISO timestamp */
+  proposedAt: string;
+}
+
 export interface Expense {
   id: string;
   description: string;
@@ -28,6 +44,10 @@ export interface Expense {
   /** ISO date (YYYY-MM-DD) */
   date: string;
   category: ExpenseCategory;
+  /** Member id of whoever created the expense (only they can confirm edits / delete) */
+  createdBy: string;
+  /** Pending edit proposed by another member, awaiting confirmation by the creator */
+  pendingEdit?: ExpenseProposal | null;
   splitMode: SplitMode;
   /**
    * Keyed by participant member id.
@@ -76,7 +96,16 @@ export interface CreateGroupInput {
   currency?: string;
 }
 
+export interface UpdateExpenseResult {
+  group: Group;
+  expense: Expense;
+  /** true when the change was applied immediately (actor is the creator), false when stored as a proposal */
+  applied: boolean;
+}
+
 export interface CreateExpenseInput {
+  /** Member performing the action (creator-tracking / edit-confirmation workflow) */
+  actorMemberId?: string;
   description: string;
   amountCents: number;
   payerId: string;
@@ -91,6 +120,8 @@ export interface AddMemberInput {
 }
 
 export interface BulkIncludeInput {
+  /** Member performing the action; expenses created by others become proposals instead of direct edits */
+  actorMemberId?: string;
   memberIds: string[];
   expenseIds?: string[];
   /** When true, only equal-split expenses are updated (default true) */

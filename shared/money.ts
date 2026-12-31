@@ -1,5 +1,5 @@
 import { isExpenseCategory } from './categories.js';
-import type { Debt, Expense, Group, Member, SplitMode } from './types.js';
+import type { Debt, Expense, ExpenseProposal, Group, Member, SplitMode } from './types.js';
 
 export const AVATAR_COLORS = [
   '#6366f1',
@@ -195,6 +195,35 @@ export function simplifyDebts(balances: Record<string, number>): Debt[] {
     if (creditors[j].amount === 0) j++;
   }
   return debts;
+}
+
+/** The member who created the expense (falls back to the payer for legacy records). */
+export function creatorOf(expense: Pick<Expense, 'createdBy' | 'payerId'>): string {
+  return expense.createdBy || expense.payerId;
+}
+
+/** Builds a confirmation proposal snapshot from an expense-shaped input. */
+export function proposalFromExpense(
+  fields: Pick<Expense, 'description' | 'amountCents' | 'payerId' | 'date' | 'category' | 'splitMode' | 'shares'>,
+  proposedBy: string,
+): ExpenseProposal {
+  return { ...fields, shares: { ...fields.shares }, proposedBy, proposedAt: new Date().toISOString() };
+}
+
+/** Applies a confirmed proposal to an expense, clearing the pending state. */
+export function applyProposal(expense: Expense, proposal: ExpenseProposal): Expense {
+  return {
+    ...expense,
+    description: proposal.description,
+    amountCents: proposal.amountCents,
+    payerId: proposal.payerId,
+    date: proposal.date,
+    category: proposal.category,
+    splitMode: proposal.splitMode,
+    shares: { ...proposal.shares },
+    pendingEdit: null,
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 /** Members who joined after an expense was created and are not part of it. */

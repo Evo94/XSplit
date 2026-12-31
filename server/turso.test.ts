@@ -38,6 +38,18 @@ function sampleGroup(): Group {
         payerId: 'm_a',
         date: '2026-01-02',
         category: 'ristorante',
+        createdBy: 'm_a',
+        pendingEdit: {
+          description: 'Cena con proposta',
+          amountCents: 4500,
+          payerId: 'm_b',
+          date: '2026-01-02',
+          category: 'ristorante',
+          splitMode: 'equal',
+          shares: { m_a: 1, m_b: 1 },
+          proposedBy: 'm_b',
+          proposedAt: '2026-01-05T10:00:00.000Z',
+        },
         splitMode: 'equal',
         shares: { m_a: 1, m_b: 1 },
         createdAt: '2026-01-02T20:00:00.000Z',
@@ -50,6 +62,8 @@ function sampleGroup(): Group {
         payerId: 'm_b',
         date: '2026-01-03',
         category: 'trasporto',
+        createdBy: 'm_b',
+        pendingEdit: null,
         splitMode: 'percent',
         shares: { m_a: 60, m_b: 40 },
         createdAt: '2026-01-03T09:00:00.000Z',
@@ -111,6 +125,7 @@ describe('TursoPersistence (libSQL)', () => {
     expect(reloaded.members).toHaveLength(2);
     expect(reloaded.expenses).toHaveLength(1);
     expect(reloaded.expenses[0].category).toBe('bollette');
+    expect(reloaded.expenses[0].createdBy).toBe(member.id);
     expect(restarted.getGroupByCode(reloaded.joinCode).id).toBe(group.id);
   });
 });

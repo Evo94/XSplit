@@ -1,6 +1,7 @@
 import { createClient, type Client } from '@libsql/client';
 import { DEFAULT_CATEGORY, isExpenseCategory } from '../shared/categories.js';
-import type { Expense, Group, Member, SplitMode } from '../shared/types.js';
+import { creatorOf } from '../shared/money.js';
+import type { Expense, ExpenseProposal, Group, Member, SplitMode } from '../shared/types.js';
 import type { GroupPersistence } from './store.js';
 
 const SCHEMA = [
@@ -29,6 +30,8 @@ const SCHEMA = [
      split_mode TEXT NOT NULL,
      shares_json TEXT NOT NULL,
      category TEXT NOT NULL DEFAULT 'altro',
+     created_by TEXT,
+     pending_json TEXT,
      created_at TEXT NOT NULL,
      updated_at TEXT NOT NULL
    )`,
@@ -64,6 +67,15 @@ export class TursoPersistence implements GroupPersistence {
   private async ensureSchema(): Promise<void> {
     if (this.schemaReady) return;
     await this.client.batch(SCHEMA.map((sql) => ({ sql })), 'write');
+    // Migrazione per database esistenti: aggiunge le colonne mancanti (ignorate se gia presenti).
+    for (const column of ['created_by TEXT', 'pending_json TEXT']) {
+      try {
+        await this.client.execute(`ALTER TABLE expenses ADD COLUMN ${column}`);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (!message.includes('duplicate column')) throw err;
+      }
+    }
     this.schemaReady = true;
   }
 
@@ -73,7 +85,7 @@ export class TursoPersistence implements GroupPersistence {
       this.client.execute('SELECT id, name, currency, join_code, created_at FROM groups ORDER BY created_at ASC'),
       this.client.execute('SELECT id, group_id, name, color, joined_at, active FROM members ORDER BY group_id, joined_at, rowid'),
       this.client.execute(
-        'SELECT id, group_id, description, amount_cents, payer_id, date, split_mode, shares_json, category, created_at, updated_at FROM expenses ORDER BY group_id, created_at, rowid',
+        'SELECT id, group_id, description, amount_cents, payer_id, date, split_mode, shares_json, category, created_by, pending_json, created_at, updated_at FROM expenses ORDER BY group_id, created_at, rowid',
       ),
     ]);
 
@@ -101,6 +113,15 @@ export class TursoPersistence implements GroupPersistence {
         shares = {};
       }
       const category = String(row.category ?? '');
+      let pendingEdit: ExpenseProposal | null = null;
+      try {
+        const rawPending = row.pending_json ? JSON.parse(String(row.pending_json)) : null;
+        if (rawPending && typeof rawPending === 'object' && typeof rawPending.proposedBy === 'string') {
+          pendingEdit = rawPending as ExpenseProposal;
+        }
+      } catch {
+        pendingEdit = null;
+      }
       const expense: Expense = {
         id: String(row.id),
         description: String(row.description),
@@ -108,6 +129,8 @@ export class TursoPersistence implements GroupPersistence {
         payerId: String(row.payer_id),
         date: String(row.date),
         category: isExpenseCategory(category) ? category : DEFAULT_CATEGORY,
+        createdBy: row.created_by ? String(row.created_by) : String(row.payer_id),
+        pendingEdit,
         splitMode: String(row.split_mode) as SplitMode,
         shares,
         createdAt: String(row.created_at),
@@ -148,7 +171,7 @@ export class TursoPersistence implements GroupPersistence {
 
   private async writeGroup(group: Group): Promise<void> {
     await this.ensureSchema();
-    const statements: { sql: string; args: (string | number)[] }[] = [];
+    const statements: { sql: string; args: (string | number | null)[] }[] = [];
 
     statements.push({
       sql: `INSERT INTO groups (id, name, currency, join_code, created_at) VALUES (?, ?, ?, ?, ?)
@@ -174,11 +197,12 @@ export class TursoPersistence implements GroupPersistence {
 
     for (const e of group.expenses) {
       statements.push({
-        sql: `INSERT INTO expenses (id, group_id, description, amount_cents, payer_id, date, split_mode, shares_json, category, created_at, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        sql: `INSERT INTO expenses (id, group_id, description, amount_cents, payer_id, date, split_mode, shares_json, category, created_by, pending_json, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET description = excluded.description, amount_cents = excluded.amount_cents,
                 payer_id = excluded.payer_id, date = excluded.date, split_mode = excluded.split_mode,
-                shares_json = excluded.shares_json, category = excluded.category, updated_at = excluded.updated_at`,
+                shares_json = excluded.shares_json, category = excluded.category, created_by = excluded.created_by,
+                pending_json = excluded.pending_json, updated_at = excluded.updated_at`,
         args: [
           e.id,
           group.id,
@@ -189,6 +213,8 @@ export class TursoPersistence implements GroupPersistence {
           e.splitMode,
           JSON.stringify(e.shares),
           isExpenseCategory(e.category) ? e.category : DEFAULT_CATEGORY,
+          creatorOf(e),
+          e.pendingEdit ? JSON.stringify(e.pendingEdit) : null,
           e.createdAt,
           e.updatedAt,
         ],

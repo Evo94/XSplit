@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { categoryDef, isExpenseCategory, suggestCategory } from './categories.js';
 import {
   allocateEqual,
+  applyProposal,
+  creatorOf,
   allocateWeighted,
   computeShares,
   getBalances,
@@ -25,6 +27,7 @@ function expense(partial: Partial<Expense>): Expense {
     payerId: 'a',
     date: '2026-01-01',
     category: 'altro',
+    createdBy: 'a',
     splitMode: 'equal',
     shares: { a: 1, b: 1, c: 1 },
     createdAt: '2026-01-01T10:00:00.000Z',
@@ -235,5 +238,31 @@ describe('categories', () => {
       group,
     );
     expect(error).toMatch(/categoria/i);
+  });
+});
+
+describe('creator confirmation workflow helpers', () => {
+  it('creatorOf returns createdBy and falls back to payerId for legacy records', () => {
+    expect(creatorOf({ createdBy: 'c', payerId: 'a' })).toBe('c');
+    expect(creatorOf({ createdBy: '', payerId: 'a' })).toBe('a');
+  });
+
+  it('applyProposal replaces fields, clears pending and keeps creator', () => {
+    const base = expense({ createdBy: 'a', pendingEdit: null });
+    const applied = applyProposal(base, {
+      description: 'Nuova',
+      amountCents: 5000,
+      payerId: 'b',
+      date: '2026-02-02',
+      category: 'trasporto',
+      splitMode: 'equal',
+      shares: { a: 1, b: 1 },
+      proposedBy: 'b',
+      proposedAt: '2026-02-01T10:00:00.000Z',
+    });
+    expect(applied.description).toBe('Nuova');
+    expect(applied.amountCents).toBe(5000);
+    expect(applied.createdBy).toBe('a');
+    expect(applied.pendingEdit).toBeNull();
   });
 });

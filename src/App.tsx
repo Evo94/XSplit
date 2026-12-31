@@ -4,6 +4,7 @@ import {
   Bell,
   BellOff,
   ChevronLeft,
+  Clock,
   History,
   Pencil,
   Plus,
@@ -31,6 +32,7 @@ import { extractCode, getMemberId, getSavedName, setMemberId, setSavedName } fro
 import { isPushEnabledFor, pushSupported, subscribeToGroupPush, unsubscribeFromGroupPush } from './push.js';
 import {
   computeShares,
+  creatorOf,
   formatDate,
   formatMoney,
   formatShortDate,
@@ -717,13 +719,44 @@ function GroupScreen({
     applyGroup(updated);
     setExpenseForm(null);
     onToast('Spesa aggiunta');
+    return { applied: true };
   };
 
   const handleUpdateExpense = async (expenseId: string, input: CreateExpenseInput) => {
-    const { group: updated } = await provider.updateExpense(groupId, expenseId, input);
-    applyGroup(updated);
+    const result = await provider.updateExpense(groupId, expenseId, input);
+    applyGroup(result.group);
     setExpenseForm(null);
-    onToast('Spesa aggiornata');
+    if (result.applied) {
+      onToast('Spesa aggiornata');
+    } else {
+      const creator = group?.members.find((m) => m.id === creatorOf(result.expense));
+      onToast(`Modifica proposta: sarà attiva quando ${creator?.name ?? 'il creatore'} la confermerà`);
+    }
+    return { applied: result.applied };
+  };
+
+  const handleConfirmProposal = async (expenseId: string) => {
+    if (!myMemberId) throw new Error('Identificati per confermare la modifica.');
+    const result = await provider.confirmExpenseEdit(groupId, expenseId, myMemberId);
+    applyGroup(result.group);
+    setExpenseForm(null);
+    onToast('Modifica confermata e applicata');
+  };
+
+  const handleRejectProposal = async (expenseId: string) => {
+    if (!myMemberId) throw new Error('Identificati per rifiutare la modifica.');
+    const result = await provider.rejectExpenseEdit(groupId, expenseId, myMemberId);
+    applyGroup(result.group);
+    setExpenseForm(null);
+    onToast('Modifica rifiutata');
+  };
+
+  const handleCancelProposal = async (expenseId: string) => {
+    if (!myMemberId) throw new Error('Identificati per annullare la proposta.');
+    const result = await provider.cancelExpenseProposal(groupId, expenseId, myMemberId);
+    applyGroup(result.group);
+    setExpenseForm(null);
+    onToast('Proposta annullata');
   };
 
   const handleDeleteExpense = (expense: Expense) => {
@@ -735,7 +768,7 @@ function GroupScreen({
       onConfirm: () => {
         void (async () => {
           try {
-            const updated = await provider.deleteExpense(groupId, expense.id);
+            const updated = await provider.deleteExpense(groupId, expense.id, myMemberId ?? undefined);
             applyGroup(updated);
             setExpenseForm(null);
             onToast('Spesa eliminata');
@@ -757,6 +790,7 @@ function GroupScreen({
   const includeLateJoiners = async (expenseIds: string[]) => {
     if (!group || !lateMemberIds.length || !expenseIds.length) return;
     const updated = await provider.bulkInclude(groupId, {
+      actorMemberId: myMemberId ?? undefined,
       memberIds: lateMemberIds,
       expenseIds,
       equalOnly: false,
@@ -980,6 +1014,11 @@ function GroupScreen({
                       <span>· pagata da {payer?.name ?? '?'}</span>
                       <span className="tag">{MODE_LABELS[expense.splitMode]}</span>
                       <CategoryBadge category={expense.category} />
+                      {expense.pendingEdit && (
+                        <span className="tag warn">
+                          <Clock /> Modifica in attesa
+                        </span>
+                      )}
                       {late.length > 0 && (
                         <span className="tag warn">
                           <UserPlus /> {late.length} nuovi non inclusi
@@ -1121,7 +1160,7 @@ function GroupScreen({
             onIncludeMember={(m) => {
               void (async () => {
                 try {
-                  const updated = await provider.bulkInclude(groupId, { memberIds: [m.id], equalOnly: true });
+                  const updated = await provider.bulkInclude(groupId, { actorMemberId: myMemberId ?? undefined, memberIds: [m.id], equalOnly: true });
                   applyGroup(updated);
                   onToast(`${m.name} incluso nelle spese equamente divise`);
                 } catch (e) {
@@ -1158,6 +1197,15 @@ function GroupScreen({
           }
           onRequestDelete={
             expenseForm.expense ? () => handleDeleteExpense(expenseForm.expense!) : undefined
+          }
+          onConfirmProposal={
+            expenseForm.expense ? () => handleConfirmProposal(expenseForm.expense!.id) : undefined
+          }
+          onRejectProposal={
+            expenseForm.expense ? () => handleRejectProposal(expenseForm.expense!.id) : undefined
+          }
+          onCancelProposal={
+            expenseForm.expense ? () => handleCancelProposal(expenseForm.expense!.id) : undefined
           }
           onClose={() => setExpenseForm(null)}
         />

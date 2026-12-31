@@ -1,6 +1,9 @@
 import {
   AlertTriangle,
   Calculator,
+  CheckCircle2,
+  Clock,
+  XCircle,
   Equal,
   Percent,
   Scale,
@@ -11,6 +14,7 @@ import {
 import { useMemo, useState } from 'react';
 import {
   computeShares,
+  creatorOf,
   formatMoney,
   getLateJoiners,
   parseAmountToCents,
@@ -39,16 +43,74 @@ export function ExpenseForm({
   currentMemberId,
   onSave,
   onRequestDelete,
+  onConfirmProposal,
+  onRejectProposal,
+  onCancelProposal,
   onClose,
 }: {
   group: Group;
   expense?: Expense;
   currentMemberId?: string | null;
-  onSave: (input: CreateExpenseInput) => Promise<void>;
+  onSave: (input: CreateExpenseInput) => Promise<{ applied: boolean }>;
   onRequestDelete?: () => void;
+  onConfirmProposal?: () => Promise<void>;
+  onRejectProposal?: () => Promise<void>;
+  onCancelProposal?: () => Promise<void>;
   onClose: () => void;
 }) {
   const editing = Boolean(expense);
+  const creatorId = expense ? creatorOf(expense) : null;
+  const creatorMember = creatorId ? group.members.find((m) => m.id === creatorId) : undefined;
+  const isCreator = Boolean(expense && currentMemberId && creatorId && currentMemberId === creatorId);
+  const pending = expense?.pendingEdit ?? null;
+  const isProposer = Boolean(pending && currentMemberId && pending.proposedBy === currentMemberId);
+  const proposerMember = pending ? group.members.find((m) => m.id === pending.proposedBy) : undefined;
+  const [proposalBusy, setProposalBusy] = useState(false);
+  const [proposalError, setProposalError] = useState<string | null>(null);
+
+  const runProposalAction = async (fn?: () => Promise<void>) => {
+    if (!fn) return;
+    setProposalError(null);
+    setProposalBusy(true);
+    try {
+      await fn();
+    } catch (e) {
+      setProposalError(e instanceof Error ? e.message : 'Errore durante l’operazione.');
+    } finally {
+      setProposalBusy(false);
+    }
+  };
+
+  const pendingDiff = useMemo(() => {
+    if (!expense || !pending) return [] as string[];
+    const lines: string[] = [];
+    const memberName = (id: string) => group.members.find((m) => m.id === id)?.name ?? '?';
+    if (pending.description !== expense.description) lines.push(`Descrizione: «${expense.description}» → «${pending.description}»`);
+    if (pending.amountCents !== expense.amountCents)
+      lines.push(`Importo: ${formatMoney(expense.amountCents, group.currency)} → ${formatMoney(pending.amountCents, group.currency)}`);
+    if (pending.payerId !== expense.payerId) lines.push(`Ha pagato: ${memberName(expense.payerId)} → ${memberName(pending.payerId)}`);
+    if (pending.date !== expense.date) lines.push(`Data: ${expense.date} → ${pending.date}`);
+    if (pending.category !== expense.category)
+      lines.push(`Categoria: ${categoryDef(expense.category).label} → ${categoryDef(pending.category).label}`);
+    if (pending.splitMode !== expense.splitMode) lines.push('Modalità di divisione modificata');
+    try {
+      const oldShares = computeShares(expense, group);
+      const proposedExpense: Expense = { ...expense, ...pending };
+      const newShares = computeShares(proposedExpense, group);
+      const ids = new Set([...Object.keys(oldShares), ...Object.keys(newShares)]);
+      for (const id of ids) {
+        const before = oldShares[id] ?? 0;
+        const after = newShares[id] ?? 0;
+        if (before !== after) {
+          lines.push(`${memberName(id)}: ${formatMoney(before, group.currency)} → ${formatMoney(after, group.currency)}`);
+        }
+      }
+    } catch {
+      /* diff quote non disponibile */
+    }
+    return lines;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expense, pending, group]);
   const lateJoiners = useMemo(
     () => (expense ? getLateJoiners(group, expense) : []),
     [expense, group],
@@ -119,6 +181,8 @@ export function ExpenseForm({
       payerId,
       date,
       category,
+      createdBy: expense?.createdBy ?? payerId,
+      pendingEdit: null,
       splitMode: mode,
       shares: buildSharesSafe(),
       createdAt: expense?.createdAt ?? new Date().toISOString(),
@@ -200,6 +264,7 @@ export function ExpenseForm({
       return;
     }
     const input: CreateExpenseInput = {
+      actorMemberId: currentMemberId ?? undefined,
       description: description.trim() || 'Spesa',
       amountCents: cents,
       payerId,
@@ -266,7 +331,7 @@ export function ExpenseForm({
             Annulla
           </button>
           <button type="button" className="btn btn-primary" onClick={() => void handleSave()} disabled={saving}>
-            {saving ? 'Salvataggio…' : editing ? 'Salva modifiche' : 'Aggiungi spesa'}
+            {saving ? 'Salvataggio…' : editing ? (isCreator ? 'Salva modifiche' : 'Proponi modifica') : 'Aggiungi spesa'}
           </button>
         </>
       }
@@ -274,6 +339,73 @@ export function ExpenseForm({
       {error && (
         <div className="error-banner">
           <AlertTriangle /> <span>{error}</span>
+        </div>
+      )}
+
+      {editing && !isCreator && (
+        <div className="info-banner">
+          <Clock />
+          <span>
+            Questa spesa è stata creata da <strong>{creatorMember?.name ?? 'un altro membro'}</strong>. Puoi proporre una
+            modifica: diventerà attiva solo quando <strong>{creatorMember?.name ?? 'il creatore'}</strong> la confermerà.
+          </span>
+        </div>
+      )}
+
+      {pending && (
+        <div className="late-section" style={{ marginBottom: 12 }}>
+          <h4>
+            <Clock /> Modifica in attesa
+            {proposerMember ? ` proposta da ${proposerMember.name}` : ''}
+            {pending.proposedAt ? ` · ${pending.proposedAt.slice(0, 10)}` : ''}
+          </h4>
+          {proposalError && (
+            <div className="error-banner">
+              <AlertTriangle /> <span>{proposalError}</span>
+            </div>
+          )}
+          {pendingDiff.length > 0 ? (
+            <ul style={{ margin: '0 0 10px', paddingLeft: 18, fontSize: 13.5, color: '#78350f' }}>
+              {pendingDiff.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
+          ) : (
+            <p style={{ margin: '0 0 10px', fontSize: 13.5, color: '#78350f' }}>La proposta non cambia valori rispetto alla spesa attuale.</p>
+          )}
+          {isCreator ? (
+            <div className="flex-gap">
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                disabled={proposalBusy}
+                onClick={() => void runProposalAction(onRejectProposal)}
+              >
+                <XCircle /> Rifiuta
+              </button>
+              <button
+                type="button"
+                className="btn btn-teal btn-sm"
+                disabled={proposalBusy}
+                onClick={() => void runProposalAction(onConfirmProposal)}
+              >
+                <CheckCircle2 /> {proposalBusy ? 'Attendo…' : 'Conferma e applica'}
+              </button>
+            </div>
+          ) : isProposer ? (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={proposalBusy}
+              onClick={() => void runProposalAction(onCancelProposal)}
+            >
+              <XCircle /> Annulla la mia proposta
+            </button>
+          ) : (
+            <p className="small-note" style={{ margin: 0, color: '#92400e' }}>
+              In attesa che {creatorMember?.name ?? 'il creatore'} confermi o rifiuti. Se invii una nuova modifica, sostituisce questa proposta.
+            </p>
+          )}
         </div>
       )}
 
@@ -434,7 +566,7 @@ export function ExpenseForm({
 
       <p className={`form-foot-note ${note.cls}`}>{note.text}</p>
 
-      {editing && onRequestDelete && (
+      {editing && isCreator && onRequestDelete && (
         <button
           type="button"
           className="btn btn-danger btn-block"

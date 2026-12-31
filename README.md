@@ -13,7 +13,7 @@ Crea un gruppo, invita chi vuoi con **link, QR code o codice a 6 caratteri**, re
   - *Importi* — assegni a ciascuno la cifra esatta;
   - *Percentuali* — assegni le percentuali (somma 100%);
   - *Quote* — pesi proporzionali (es. 1, 2, 3).
-- **Spese modificabili in qualsiasi momento**, indicando chi ha anticipato e la data.
+- **Spese modificabili da tutti, con conferma del creatore**: chiunque può modificare una spesa (importo, divisione, partecipanti…), ma se non sei tu ad averla creata la modifica viene salvata come **proposta in attesa** (badge «Modifica in attesa» sulla spesa) e diventa effettiva solo quando **chi ha creato la spesa la conferma**. Il creatore vede le differenze prima/dopo e può confermare o rifiutare; chi ha proposto può ritirare la proposta. L'eliminazione è riservata al creatore.
 - **Categorie spesa** (Cibo e ristoranti, Alimentari, Trasporti, Alloggio, Bollette, Shopping, Salute, Divertimento, Altro): suggerimento automatico mentre scrivi la descrizione, filtro per categoria e riepilogo con barre colorate nella scheda Saldi.
 - **Pulsanti con palette a 5 colori morbidi** (viola, teal, cielo, rosa, âmbra) per distinguere le azioni principali.
 - **Nuovi membri inclusi a posteriori**: l'app segnala le spese precedenti che escludono chi è arrivato dopo e permette di includerlo con un tocco (automaticamente per le spese eque, manualmente per quelle personalizzate).
@@ -151,6 +151,23 @@ Nell'app Android puoi:
 3. Gli altri aprono il link / scansionano il QR / inseriscono il codice e scrivono il proprio nome.
    - Nel browser: il link apre direttamente la pagina di ingresso (`/g/XXXXXX`).
    - Nell'app Android: usa *Scansiona QR* oppure incolla codice/link nella home.
+
+## ✋ Modifiche proposte e conferma del creatore
+
+Ogni spesa ricorda **chi l'ha creata** (di norma coincide con chi ha pagato alla creazione).
+Il comportamento è lo stesso su web, Android e API:
+
+| Azione | Chi l'ha creata | Altri membri |
+|---|---|---|
+| Modifica spesa | applicata subito | salvata come proposta in attesa di conferma |
+| Conferma / rifiuto proposta | ✅ solo il creatore | ❌ non consentito |
+| Ritiro della propria proposta | — | ✅ chi l'ha proposta |
+| Elimina spesa | ✅ solo il creatore | ❌ non consentito |
+
+Il creatore riceve una **notifica push** quando arriva una proposta e vede nel form della spesa
+l'elenco delle differenze (importo, pagatore, quote per persona) con i pulsanti **Conferma e applica**
+o **Rifiuta**. Anche l'inclusione in blocco dei membri arrivati dopo genera proposte per le spese
+create da altri.
 
 ## 🧮 Chi arriva dopo: includerlo nelle spese vecchie
 

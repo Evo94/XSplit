@@ -189,6 +189,36 @@ export class PushService {
       return;
     }
     const targets = subs.filter((s) => s.memberId === null || s.memberId !== excludeMemberId);
+    await this.sendTo(targets, groupId, title, body, url);
+  }
+
+  /** Sends a notification only to devices subscribed as the given member (e.g. the expense creator). */
+  async notifyMember(
+    groupId: string,
+    memberId: string,
+    title: string,
+    body: string,
+    url: string,
+  ): Promise<void> {
+    if (!this.vapid) return;
+    let subs: PushSubscriptionRecord[];
+    try {
+      subs = await this.store.listByGroup(groupId);
+    } catch (err) {
+      console.error('[xsplit] Errore lettura sottoscrizioni push:', err);
+      return;
+    }
+    const targets = subs.filter((s) => s.memberId === memberId);
+    await this.sendTo(targets, groupId, title, body, url);
+  }
+
+  private async sendTo(
+    targets: PushSubscriptionRecord[],
+    groupId: string,
+    title: string,
+    body: string,
+    url: string,
+  ): Promise<void> {
     if (!targets.length) return;
     const payload = JSON.stringify({ title, body, url, tag: `xsplit-${groupId}` });
     await Promise.allSettled(

@@ -28,6 +28,13 @@ export function createApp(store: Store, push?: PushService): Express {
     return Array.isArray(value) ? value[0] : value;
   };
 
+  const notifyMember = (groupId: string, memberId: string, title: string, body: string) => {
+    if (!push) return;
+    void push.notifyMember(groupId, memberId, title, body, `/groups/${groupId}`).catch((err) => {
+      console.error('[xsplit] Errore notifica push mirata:', err);
+    });
+  };
+
   const notifyGroup = (groupId: string, excludeMemberId: string | null, title: string, body: string) => {
     if (!push) return;
     void push.notify(groupId, excludeMemberId, title, body, `/groups/${groupId}`).catch((err) => {
@@ -103,20 +110,66 @@ export function createApp(store: Store, push?: PushService): Express {
     const groupId = param(req, 'groupId');
     const result = store.updateExpense(groupId, param(req, 'expenseId'), req.body ?? {});
     const payer = result.group.members.find((m) => m.id === result.expense.payerId);
+    if (result.applied) {
+      notifyGroup(
+        groupId,
+        result.expense.payerId,
+        'Spesa aggiornata',
+        `${payer?.name ?? 'Qualcuno'} ha modificato «${result.expense.description}» (${formatMoney(result.expense.amountCents, result.group.currency)})`,
+      );
+    } else if (result.expense.pendingEdit) {
+      const proposer = result.group.members.find((m) => m.id === result.expense.pendingEdit?.proposedBy);
+      notifyMember(
+        groupId,
+        result.expense.createdBy,
+        'Modifica proposta',
+        `${proposer?.name ?? 'Qualcuno'} ha proposto una modifica a «${result.expense.description}»: conferma tu se applicarla`,
+      );
+    }
+    res.json(result);
+  }));
+
+  app.post('/api/groups/:groupId/expenses/:expenseId/confirm-edit', wrap((req, res) => {
+    const groupId = param(req, 'groupId');
+    const actorMemberId = (req.body ?? {}).actorMemberId as string | undefined;
+    const result = store.confirmExpenseEdit(groupId, param(req, 'expenseId'), actorMemberId);
     notifyGroup(
       groupId,
       result.expense.payerId,
       'Spesa aggiornata',
-      `${payer?.name ?? 'Qualcuno'} ha modificato «${result.expense.description}» (${formatMoney(result.expense.amountCents, result.group.currency)})`,
+      `La modifica a «${result.expense.description}» è stata confermata e applicata`,
     );
     res.json(result);
+  }));
+
+  app.post('/api/groups/:groupId/expenses/:expenseId/reject-edit', wrap((req, res) => {
+    const groupId = param(req, 'groupId');
+    const actorMemberId = (req.body ?? {}).actorMemberId as string | undefined;
+    const before = store.getGroupById(groupId).expenses.find((e) => e.id === param(req, 'expenseId'));
+    const result = store.rejectExpenseEdit(groupId, param(req, 'expenseId'), actorMemberId);
+    if (before?.pendingEdit) {
+      notifyMember(
+        groupId,
+        before.pendingEdit.proposedBy,
+        'Modifica rifiutata',
+        `La tua modifica a «${result.expense.description}» non è stata approvata`,
+      );
+    }
+    res.json(result);
+  }));
+
+  app.post('/api/groups/:groupId/expenses/:expenseId/cancel-proposal', wrap((req, res) => {
+    const groupId = param(req, 'groupId');
+    const actorMemberId = (req.body ?? {}).actorMemberId as string | undefined;
+    res.json(store.cancelExpenseProposal(groupId, param(req, 'expenseId'), actorMemberId));
   }));
 
   app.delete('/api/groups/:groupId/expenses/:expenseId', wrap((req, res) => {
     const groupId = param(req, 'groupId');
     const expenseId = param(req, 'expenseId');
     const before = store.getGroupById(groupId).expenses.find((e) => e.id === expenseId);
-    const result = store.deleteExpense(groupId, expenseId);
+    const actor = typeof req.query.actorMemberId === 'string' ? req.query.actorMemberId : undefined;
+    const result = store.deleteExpense(groupId, expenseId, actor);
     if (before) {
       const payer = result.members.find((m) => m.id === before.payerId);
       notifyGroup(
@@ -130,7 +183,24 @@ export function createApp(store: Store, push?: PushService): Express {
   }));
 
   app.post('/api/groups/:groupId/expenses/include', wrap((req, res) => {
-    res.json({ group: store.bulkInclude(param(req, 'groupId'), req.body ?? {}) });
+    const groupId = param(req, 'groupId');
+    const actorMemberId = (req.body ?? {}).actorMemberId as string | undefined;
+    const group = store.bulkInclude(groupId, req.body ?? {});
+    if (actorMemberId) {
+      const notified = new Set<string>();
+      for (const e of group.expenses) {
+        if (e.pendingEdit?.proposedBy === actorMemberId && !notified.has(e.createdBy)) {
+          notified.add(e.createdBy);
+          notifyMember(
+            groupId,
+            e.createdBy,
+            'Modifica proposta',
+            `Ti è stata proposta l'inclusione di nuovi membri in una tua spesa («${e.description}»)`,
+          );
+        }
+      }
+    }
+    res.json({ group });
   }));
 
   app.get('/api/push/pubkey', (_req, res) => {

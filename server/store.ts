@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DEFAULT_CATEGORY, isExpenseCategory } from '../shared/categories.js';
-import { colorForName, includeMembersInExpense, makeId, makeJoinCode, todayISO, validateExpense } from '../shared/money.js';
+import { applyProposal, colorForName, creatorOf, includeMembersInExpense, makeId, makeJoinCode, proposalFromExpense, todayISO, validateExpense } from '../shared/money.js';
 import type {
   AddMemberInput,
   BulkIncludeInput,
@@ -12,6 +12,7 @@ import type {
   Group,
   GroupSummary,
   Member,
+  UpdateExpenseResult,
 } from '../shared/types.js';
 
 export class HttpError extends Error {
@@ -69,7 +70,9 @@ export class Store extends EventEmitter {
     if (!existsSync(this.file)) return { groups: [] };
     try {
       const parsed = JSON.parse(readFileSync(this.file, 'utf8')) as Database;
-      return { groups: Array.isArray(parsed.groups) ? parsed.groups : [] };
+      const groups: Group[] = Array.isArray(parsed.groups) ? parsed.groups : [];
+      for (const g of groups) for (const e of g.expenses) e.createdBy = e.createdBy || e.payerId;
+      return { groups };
     } catch {
       return { groups: [] };
     }
@@ -228,6 +231,7 @@ export class Store extends EventEmitter {
       category: isExpenseCategory(input.category) ? input.category : (input.category ?? DEFAULT_CATEGORY),
       splitMode: input.splitMode,
       shares: input.shares,
+      createdBy: group.members.some((m) => m.id === input.actorMemberId) ? (input.actorMemberId as string) : input.payerId,
       createdAt: now,
       updatedAt: now,
     };
@@ -245,21 +249,91 @@ export class Store extends EventEmitter {
     return { group: structuredClone(group), expense: structuredClone(expense) };
   }
 
-  updateExpense(groupId: string, expenseId: string, input: CreateExpenseInput): { group: Group; expense: Expense } {
+  /**
+   * Anyone may edit an expense, but the change is applied immediately only when
+   * the actor is the expense creator. Otherwise it is stored as a pending
+   * proposal (`pendingEdit`) until the creator confirms it.
+   */
+  updateExpense(groupId: string, expenseId: string, input: CreateExpenseInput): UpdateExpenseResult {
     const group = this.findGroup(groupId);
     const idx = group.expenses.findIndex((e) => e.id === expenseId);
     if (idx < 0) throw new HttpError(404, 'Spesa non trovata.');
-    const expense = this.buildExpense(group, input, expenseId);
-    // Keep original creation timestamp (relevant for late-joiner detection)
-    expense.createdAt = group.expenses[idx].createdAt;
-    group.expenses[idx] = expense;
+    const existing = group.expenses[idx];
+    const actor = input.actorMemberId;
+    if (!actor || !group.members.some((m) => m.id === actor)) {
+      throw new HttpError(403, 'Identificati come membro del gruppo per modificare una spesa.');
+    }
+    const candidate = this.buildExpense(group, input, expenseId);
+    // Keep original creation data (relevant for late-joiner detection + creator rights)
+    candidate.createdAt = existing.createdAt;
+    candidate.createdBy = creatorOf(existing);
+
+    if (actor === creatorOf(existing)) {
+      candidate.pendingEdit = null;
+      group.expenses[idx] = candidate;
+      this.persist(group);
+      this.emitGroup(group);
+      return { group: structuredClone(group), expense: structuredClone(candidate), applied: true };
+    }
+
+    existing.pendingEdit = proposalFromExpense(candidate, actor);
+    this.persist(group);
+    this.emitGroup(group);
+    return { group: structuredClone(group), expense: structuredClone(existing), applied: false };
+  }
+
+  /** Creator confirms a pending proposal: the proposed values become the expense. */
+  confirmExpenseEdit(groupId: string, expenseId: string, actorMemberId?: string): UpdateExpenseResult {
+    const group = this.findGroup(groupId);
+    const expense = group.expenses.find((e) => e.id === expenseId);
+    if (!expense) throw new HttpError(404, 'Spesa non trovata.');
+    if (!expense.pendingEdit) throw new HttpError(400, 'Nessuna modifica in attesa per questa spesa.');
+    if (actorMemberId !== creatorOf(expense)) {
+      throw new HttpError(403, 'Solo chi ha creato la spesa può confermare le modifiche.');
+    }
+    const applied = applyProposal(expense, expense.pendingEdit);
+    Object.assign(expense, applied);
+    this.persist(group);
+    this.emitGroup(group);
+    return { group: structuredClone(group), expense: structuredClone(expense), applied: true };
+  }
+
+  /** Creator rejects a pending proposal: the expense stays unchanged. */
+  rejectExpenseEdit(groupId: string, expenseId: string, actorMemberId?: string): { group: Group; expense: Expense } {
+    const group = this.findGroup(groupId);
+    const expense = group.expenses.find((e) => e.id === expenseId);
+    if (!expense) throw new HttpError(404, 'Spesa non trovata.');
+    if (!expense.pendingEdit) throw new HttpError(400, 'Nessuna modifica in attesa per questa spesa.');
+    if (actorMemberId !== creatorOf(expense)) {
+      throw new HttpError(403, 'Solo chi ha creato la spesa può rifiutare le modifiche proposte.');
+    }
+    expense.pendingEdit = null;
     this.persist(group);
     this.emitGroup(group);
     return { group: structuredClone(group), expense: structuredClone(expense) };
   }
 
-  deleteExpense(groupId: string, expenseId: string): Group {
+  /** The member who proposed a change withdraws it. */
+  cancelExpenseProposal(groupId: string, expenseId: string, actorMemberId?: string): { group: Group; expense: Expense } {
     const group = this.findGroup(groupId);
+    const expense = group.expenses.find((e) => e.id === expenseId);
+    if (!expense) throw new HttpError(404, 'Spesa non trovata.');
+    if (!expense.pendingEdit) throw new HttpError(400, 'Nessuna modifica in attesa per questa spesa.');
+    if (actorMemberId !== expense.pendingEdit.proposedBy) {
+      throw new HttpError(403, 'Puoi annullare solo le modifiche proposte da te.');
+    }
+    expense.pendingEdit = null;
+    this.persist(group);
+    this.emitGroup(group);
+    return { group: structuredClone(group), expense: structuredClone(expense) };
+  }
+
+  deleteExpense(groupId: string, expenseId: string, actorMemberId?: string): Group {
+    const group = this.findGroup(groupId);
+    const target = group.expenses.find((e) => e.id === expenseId);
+    if (target && actorMemberId && actorMemberId !== creatorOf(target)) {
+      throw new HttpError(403, 'Solo chi ha creato la spesa può eliminarla.');
+    }
     const before = group.expenses.length;
     group.expenses = group.expenses.filter((e) => e.id !== expenseId);
     if (group.expenses.length === before) throw new HttpError(404, 'Spesa non trovata.');
@@ -274,14 +348,47 @@ export class Store extends EventEmitter {
     const ids = (input.memberIds ?? []).filter((id) => group.members.some((m) => m.id === id && m.active));
     if (!ids.length) throw new HttpError(400, 'Nessun membro valido da includere.');
     const equalOnly = input.equalOnly !== false;
+    const actor = input.actorMemberId && group.members.some((m) => m.id === input.actorMemberId)
+      ? input.actorMemberId
+      : undefined;
     let count = 0;
     for (const expense of group.expenses) {
       if (input.expenseIds && !input.expenseIds.includes(expense.id)) continue;
       if (equalOnly && expense.splitMode !== 'equal') continue;
-      const updated = includeMembersInExpense(expense, ids);
-      if (updated !== expense) {
-        Object.assign(expense, updated);
-        count++;
+      const isOwn = !actor || actor === creatorOf(expense);
+      if (isOwn) {
+        const updated = includeMembersInExpense(expense, ids);
+        if (updated !== expense) {
+          Object.assign(expense, updated);
+          count++;
+        }
+      } else {
+        // Expense created by someone else: turn the inclusion into a proposal for its creator.
+        const baseShares = expense.pendingEdit?.shares ?? expense.shares;
+        const shares = { ...baseShares };
+        let changed = false;
+        for (const id of ids) {
+          if (!(id in shares)) {
+            shares[id] = expense.splitMode === 'equal' ? 1 : 0;
+            changed = true;
+          }
+        }
+        if (changed) {
+          const source = expense.pendingEdit ?? expense;
+          expense.pendingEdit = proposalFromExpense(
+            {
+              description: source.description,
+              amountCents: source.amountCents,
+              payerId: source.payerId,
+              date: source.date,
+              category: source.category,
+              splitMode: source.splitMode,
+              shares,
+            },
+            actor,
+          );
+          count++;
+        }
       }
     }
     if (count > 0) {

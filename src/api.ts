@@ -1,5 +1,5 @@
 import { Capacitor } from '@capacitor/core';
-import { colorForName, includeMembersInExpense, makeId, makeJoinCode, todayISO, validateExpense } from '../shared/money.js';
+import { applyProposal, colorForName, creatorOf, includeMembersInExpense, makeId, makeJoinCode, proposalFromExpense, todayISO, validateExpense } from '../shared/money.js';
 import type {
   AddMemberInput,
   BulkIncludeInput,
@@ -9,6 +9,7 @@ import type {
   Group,
   GroupSummary,
   Member,
+  UpdateExpenseResult,
 } from '../shared/types.js';
 
 export type ProviderMode = 'remote' | 'local';
@@ -22,8 +23,11 @@ export interface DataProvider {
   addMember(groupId: string, input: AddMemberInput): Promise<{ group: Group; member: Member }>;
   updateMember(groupId: string, memberId: string, patch: { name?: string; active?: boolean }): Promise<Group>;
   createExpense(groupId: string, input: CreateExpenseInput): Promise<{ group: Group; expense: Expense }>;
-  updateExpense(groupId: string, expenseId: string, input: CreateExpenseInput): Promise<{ group: Group; expense: Expense }>;
-  deleteExpense(groupId: string, expenseId: string): Promise<Group>;
+  updateExpense(groupId: string, expenseId: string, input: CreateExpenseInput): Promise<UpdateExpenseResult>;
+  confirmExpenseEdit(groupId: string, expenseId: string, actorMemberId: string): Promise<UpdateExpenseResult>;
+  rejectExpenseEdit(groupId: string, expenseId: string, actorMemberId: string): Promise<{ group: Group; expense: Expense }>;
+  cancelExpenseProposal(groupId: string, expenseId: string, actorMemberId: string): Promise<{ group: Group; expense: Expense }>;
+  deleteExpense(groupId: string, expenseId: string, actorMemberId?: string): Promise<Group>;
   bulkInclude(groupId: string, input: BulkIncludeInput): Promise<Group>;
   subscribe(groupId: string, onChange: (group: Group) => void): () => void;
 }
@@ -102,13 +106,32 @@ export class RemoteProvider implements DataProvider {
     });
   }
   updateExpense(groupId: string, expenseId: string, input: CreateExpenseInput) {
-    return this.request<{ group: Group; expense: Expense }>(`/api/groups/${groupId}/expenses/${expenseId}`, {
+    return this.request<UpdateExpenseResult>(`/api/groups/${groupId}/expenses/${expenseId}`, {
       method: 'PUT',
       body: JSON.stringify(input),
     });
   }
-  deleteExpense(groupId: string, expenseId: string) {
-    return this.request<{ group: Group }>(`/api/groups/${groupId}/expenses/${expenseId}`, { method: 'DELETE' }).then(
+  confirmExpenseEdit(groupId: string, expenseId: string, actorMemberId: string) {
+    return this.request<UpdateExpenseResult>(`/api/groups/${groupId}/expenses/${expenseId}/confirm-edit`, {
+      method: 'POST',
+      body: JSON.stringify({ actorMemberId }),
+    });
+  }
+  rejectExpenseEdit(groupId: string, expenseId: string, actorMemberId: string) {
+    return this.request<{ group: Group; expense: Expense }>(`/api/groups/${groupId}/expenses/${expenseId}/reject-edit`, {
+      method: 'POST',
+      body: JSON.stringify({ actorMemberId }),
+    });
+  }
+  cancelExpenseProposal(groupId: string, expenseId: string, actorMemberId: string) {
+    return this.request<{ group: Group; expense: Expense }>(`/api/groups/${groupId}/expenses/${expenseId}/cancel-proposal`, {
+      method: 'POST',
+      body: JSON.stringify({ actorMemberId }),
+    });
+  }
+  deleteExpense(groupId: string, expenseId: string, actorMemberId?: string) {
+    const qs = actorMemberId ? `?actorMemberId=${encodeURIComponent(actorMemberId)}` : '';
+    return this.request<{ group: Group }>(`/api/groups/${groupId}/expenses/${expenseId}${qs}`, { method: 'DELETE' }).then(
       (r) => r.group,
     );
   }
@@ -281,6 +304,8 @@ export class LocalProvider implements DataProvider {
       ...input,
       description: input.description?.trim() || 'Spesa',
       category: input.category ?? 'altro',
+      createdBy: group.members.some((m) => m.id === input.actorMemberId) ? (input.actorMemberId as string) : input.payerId,
+      pendingEdit: null,
       date: input.date || todayISO(),
       id: makeId('e'),
       createdAt: now,
@@ -292,29 +317,79 @@ export class LocalProvider implements DataProvider {
     this.save(db, group);
     return Promise.resolve({ group: this.clone(group), expense: this.clone(expense) });
   }
-  updateExpense(groupId: string, expenseId: string, input: CreateExpenseInput): Promise<{ group: Group; expense: Expense }> {
+  updateExpense(groupId: string, expenseId: string, input: CreateExpenseInput): Promise<UpdateExpenseResult> {
     const db = this.load();
     const group = this.find(db, groupId);
     const idx = group.expenses.findIndex((e) => e.id === expenseId);
     if (idx < 0) throw new Error('Spesa non trovata.');
-    const expense: Expense = {
+    const existing = group.expenses[idx];
+    existing.createdBy = existing.createdBy || existing.payerId;
+    const actor = input.actorMemberId;
+    if (!actor || !group.members.some((m) => m.id === actor)) {
+      throw new Error('Identificati come membro del gruppo per modificare una spesa.');
+    }
+    const candidate: Expense = {
       ...input,
       description: input.description?.trim() || 'Spesa',
       category: input.category ?? 'altro',
+      createdBy: creatorOf(existing),
+      pendingEdit: null,
       date: input.date || todayISO(),
       id: expenseId,
-      createdAt: group.expenses[idx].createdAt,
+      createdAt: existing.createdAt,
       updatedAt: new Date().toISOString(),
     };
-    const error = validateExpense(expense, group);
+    const error = validateExpense(candidate, group);
     if (error) throw new Error(error);
-    group.expenses[idx] = expense;
+    if (actor === creatorOf(existing)) {
+      group.expenses[idx] = candidate;
+      this.save(db, group);
+      return Promise.resolve({ group: this.clone(group), expense: this.clone(candidate), applied: true });
+    }
+    existing.pendingEdit = proposalFromExpense(candidate, actor);
+    this.save(db, group);
+    return Promise.resolve({ group: this.clone(group), expense: this.clone(existing), applied: false });
+  }
+  confirmExpenseEdit(groupId: string, expenseId: string, actorMemberId: string): Promise<UpdateExpenseResult> {
+    const db = this.load();
+    const group = this.find(db, groupId);
+    const expense = group.expenses.find((e) => e.id === expenseId);
+    if (!expense) throw new Error('Spesa non trovata.');
+    if (!expense.pendingEdit) throw new Error('Nessuna modifica in attesa per questa spesa.');
+    if (actorMemberId !== creatorOf(expense)) throw new Error('Solo chi ha creato la spesa può confermare le modifiche.');
+    Object.assign(expense, applyProposal(expense, expense.pendingEdit));
+    this.save(db, group);
+    return Promise.resolve({ group: this.clone(group), expense: this.clone(expense), applied: true });
+  }
+  rejectExpenseEdit(groupId: string, expenseId: string, actorMemberId: string): Promise<{ group: Group; expense: Expense }> {
+    const db = this.load();
+    const group = this.find(db, groupId);
+    const expense = group.expenses.find((e) => e.id === expenseId);
+    if (!expense) throw new Error('Spesa non trovata.');
+    if (!expense.pendingEdit) throw new Error('Nessuna modifica in attesa per questa spesa.');
+    if (actorMemberId !== creatorOf(expense)) throw new Error('Solo chi ha creato la spesa può rifiutare le modifiche proposte.');
+    expense.pendingEdit = null;
     this.save(db, group);
     return Promise.resolve({ group: this.clone(group), expense: this.clone(expense) });
   }
-  deleteExpense(groupId: string, expenseId: string): Promise<Group> {
+  cancelExpenseProposal(groupId: string, expenseId: string, actorMemberId: string): Promise<{ group: Group; expense: Expense }> {
     const db = this.load();
     const group = this.find(db, groupId);
+    const expense = group.expenses.find((e) => e.id === expenseId);
+    if (!expense) throw new Error('Spesa non trovata.');
+    if (!expense.pendingEdit) throw new Error('Nessuna modifica in attesa per questa spesa.');
+    if (actorMemberId !== expense.pendingEdit.proposedBy) throw new Error('Puoi annullare solo le modifiche proposte da te.');
+    expense.pendingEdit = null;
+    this.save(db, group);
+    return Promise.resolve({ group: this.clone(group), expense: this.clone(expense) });
+  }
+  deleteExpense(groupId: string, expenseId: string, actorMemberId?: string): Promise<Group> {
+    const db = this.load();
+    const group = this.find(db, groupId);
+    const target = group.expenses.find((e) => e.id === expenseId);
+    if (target && actorMemberId && actorMemberId !== creatorOf(target)) {
+      throw new Error('Solo chi ha creato la spesa può eliminarla.');
+    }
     const before = group.expenses.length;
     group.expenses = group.expenses.filter((e) => e.id !== expenseId);
     if (group.expenses.length === before) throw new Error('Spesa non trovata.');
@@ -327,14 +402,45 @@ export class LocalProvider implements DataProvider {
     const ids = (input.memberIds ?? []).filter((id) => group.members.some((m) => m.id === id && m.active));
     if (!ids.length) throw new Error('Nessun membro valido da includere.');
     const equalOnly = input.equalOnly !== false;
+    const actor = input.actorMemberId && group.members.some((m) => m.id === input.actorMemberId)
+      ? input.actorMemberId
+      : undefined;
     let count = 0;
     for (const expense of group.expenses) {
       if (input.expenseIds && !input.expenseIds.includes(expense.id)) continue;
       if (equalOnly && expense.splitMode !== 'equal') continue;
-      const updated = includeMembersInExpense(expense, ids);
-      if (updated !== expense) {
-        Object.assign(expense, updated);
-        count++;
+      if (!actor || actor === creatorOf(expense)) {
+        const updated = includeMembersInExpense(expense, ids);
+        if (updated !== expense) {
+          Object.assign(expense, updated);
+          count++;
+        }
+      } else {
+        const baseShares = expense.pendingEdit?.shares ?? expense.shares;
+        const shares = { ...baseShares };
+        let changed = false;
+        for (const id of ids) {
+          if (!(id in shares)) {
+            shares[id] = expense.splitMode === 'equal' ? 1 : 0;
+            changed = true;
+          }
+        }
+        if (changed) {
+          const source = expense.pendingEdit ?? expense;
+          expense.pendingEdit = proposalFromExpense(
+            {
+              description: source.description,
+              amountCents: source.amountCents,
+              payerId: source.payerId,
+              date: source.date,
+              category: source.category,
+              splitMode: source.splitMode,
+              shares,
+            },
+            actor,
+          );
+          count++;
+        }
       }
     }
     if (count > 0) this.save(db, group);
