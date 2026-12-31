@@ -69,6 +69,7 @@ describe('XSplit API', () => {
       .post(`/api/groups/${group.id}/expenses`)
       .send({
         description: 'Cena',
+        category: 'ristorante',
         amountCents: 4000,
         payerId: anna.id,
         date: '2026-01-02',
@@ -76,6 +77,20 @@ describe('XSplit API', () => {
         shares: { [anna.id]: 1, [marco.id]: 1 },
       });
     expect(ok.status).toBe(201);
+    expect(ok.body.expense.category).toBe('ristorante');
+
+    const badCategory = await request(app)
+      .post(`/api/groups/${group.id}/expenses`)
+      .send({
+        description: 'Misteriosa',
+        category: 'inesistente',
+        amountCents: 1000,
+        payerId: anna.id,
+        date: '2026-01-02',
+        splitMode: 'equal',
+        shares: { [anna.id]: 1 },
+      });
+    expect(badCategory.status).toBe(400);
 
     const bad = await request(app)
       .post(`/api/groups/${group.id}/expenses`)

@@ -6,7 +6,7 @@ Crea un gruppo, invita chi vuoi con **link, QR code o codice a 6 caratteri**, re
 
 ## ✨ Funzionalità
 
-- **Gruppi condivisi in tempo reale** (WebSocket-like via SSE): ogni modifica si riflette subito sugli altri dispositivi.
+- **Gruppi sincronizzati online con Turso** (database cloud) e aggiornati in tempo reale (WebSocket-like via SSE): ogni modifica si riflette subito sugli altri dispositivi.
 - **Ingresso in 3 modi**: link `…/g/XXXXXX`, scansione del QR code (fotocamera o foto) oppure codice gruppo digitato a mano.
 - **Split personalizzabili** per ogni spesa:
   - *Equa* — tutti pagano la stessa cifra;
@@ -14,6 +14,8 @@ Crea un gruppo, invita chi vuoi con **link, QR code o codice a 6 caratteri**, re
   - *Percentuali* — assegni le percentuali (somma 100%);
   - *Quote* — pesi proporzionali (es. 1, 2, 3).
 - **Spese modificabili in qualsiasi momento**, indicando chi ha anticipato e la data.
+- **Categorie spesa** (Cibo e ristoranti, Alimentari, Trasporti, Alloggio, Bollette, Shopping, Salute, Divertimento, Altro): suggerimento automatico mentre scrivi la descrizione, filtro per categoria e riepilogo con barre colorate nella scheda Saldi.
+- **Pulsanti con palette a 5 colori morbidi** (viola, teal, cielo, rosa, âmbra) per distinguere le azioni principali.
 - **Nuovi membri inclusi a posteriori**: l'app segnala le spese precedenti che escludono chi è arrivato dopo e permette di includerlo con un tocco (automaticamente per le spese eque, manualmente per quelle personalizzate).
 - **Saldi chiari**: banner personale ("gli altri ti devono €X" / "devi €X"), elenco debiti semplificato ("Anna → Marco €12") calcolato con il minimo numero di bonifici, saldo per membro.
 - **Gestione membri**: rinomina, disattiva/riattiva senza perdere la cronologia, seleziona «chi sei» al primo accesso.
@@ -39,7 +41,34 @@ npm run build:server     # compila il server (dist-server/)
 npm start                # serve API + sito sulla porta 3001 (env PORT)
 ```
 
-Il server conserva i dati in `data/xsplit.json` (modificabile con la variabile `XSPLIT_DATA_DIR`).
+Senza configurazioni aggiuntive il server conserva i dati in `data/xsplit.json`
+(modificabile con la variabile `XSPLIT_DATA_DIR`): comodo per prove locali, ma i
+dati vivono solo su quella macchina.
+
+### ☁️ Database online Turso (sync gruppi, membri e spese)
+
+Per condividere i dati tra web e telefoni in modo persistente usa **Turso**
+(database SQLite online, piano free generoso):
+
+1. Crea un account gratuito su [turso.tech](https://turso.tech) e crea un database, es. `xsplit`
+   (da dashboard, oppure con la CLI: `turso db create xsplit`).
+2. Genera un token: `turso db tokens create xsplit`.
+3. Configura le variabili d'ambiente sul server (vedi `.env.example`):
+
+```bash
+TURSO_DATABASE_URL=libsql://xsplit-<tuo-username>.turso.io
+TURSO_AUTH_TOKEN=<token>
+npm start
+```
+
+Lo schema (tabelle `groups`, `members`, `expenses`, con indici) viene creato e
+aggiornato automaticamente al primo avvio. Gruppi, membri e spese — incluse
+quote di divisione e categorie — sono sincronizzati nel cloud.
+
+**Perché restiamo nei limiti free:** le letture avvengono solo all'avvio del
+server (i dati restano in memoria), e ogni modifica scrive nel database solo il
+gruppo interessato (un batch transazionale di pochi upsert). Con un uso reale
+tra amici si consuma una frazione delle scritture/letture mensili del piano free.
 
 ### PWA
 
@@ -96,7 +125,8 @@ public/            icona, manifest PWA, service worker
 
 - Tutti gli importi sono gestiti in **centesimi interi**: le divisioni usano il metodo del *più grande resto*, così la somma delle quote è sempre esattamente il totale.
 - In assenza di server, la web app Android passa automaticamente in **modalità locale** (dati in `localStorage` del dispositivo).
-- Variabili d'ambiente server: `PORT` (default 3001), `XSPLIT_DATA_DIR`, `XSPLIT_WEB_DIR`.
+- Variabili d'ambiente server: `PORT` (default 3001), `XSPLIT_DATA_DIR`, `XSPLIT_WEB_DIR`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`.
+- Con Turso configurato, il server carica i dati all'avvio e scrive nel cloud solo il gruppo modificato a ogni salvataggio (batch atomico).
 
 ## ✅ Test
 

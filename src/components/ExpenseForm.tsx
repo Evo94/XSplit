@@ -17,7 +17,9 @@ import {
   todayISO,
   validateExpense,
 } from '../../shared/money.js';
-import type { CreateExpenseInput, Expense, Group, SplitMode } from '../../shared/types.js';
+import { CATEGORIES, categoryDef, suggestCategory } from '../../shared/categories.js';
+import type { CreateExpenseInput, Expense, ExpenseCategory, Group, SplitMode } from '../../shared/types.js';
+import { CATEGORY_ICONS } from './categoryIcons.tsx';
 import { Avatar, Sheet } from './ui.tsx';
 
 const MODES: { id: SplitMode; label: string; icon: typeof Equal }[] = [
@@ -88,6 +90,8 @@ export function ExpenseForm({
   );
   const [date, setDate] = useState(expense?.date ?? todayISO());
   const [mode, setMode] = useState<SplitMode>(expense?.splitMode ?? 'equal');
+  const [category, setCategory] = useState<ExpenseCategory>(expense?.category ?? 'altro');
+  const [categoryTouched, setCategoryTouched] = useState(Boolean(expense));
   const [included, setIncluded] = useState<Set<string>>(initialIncluded);
   const [values, setValues] = useState<Record<string, string>>(initialValues);
   const [error, setError] = useState<string | null>(null);
@@ -114,6 +118,7 @@ export function ExpenseForm({
       amountCents,
       payerId,
       date,
+      category,
       splitMode: mode,
       shares: buildSharesSafe(),
       createdAt: expense?.createdAt ?? new Date().toISOString(),
@@ -199,11 +204,12 @@ export function ExpenseForm({
       amountCents: cents,
       payerId,
       date: date || todayISO(),
+      category,
       splitMode: mode,
       shares: buildShares(),
     };
     const validationError = validateExpense(
-      { amountCents: cents, splitMode: mode, shares: input.shares, payerId },
+      { amountCents: cents, splitMode: mode, shares: input.shares, payerId, category },
       group,
     );
     if (validationError) {
@@ -288,8 +294,45 @@ export function ExpenseForm({
           className="input"
           placeholder="Es. Cena, benzina, affitto…"
           value={description}
-          onChange={(e) => setDescription(e.target.value)}
+          onChange={(e) => {
+            setDescription(e.target.value);
+            if (!categoryTouched) setCategory(suggestCategory(e.target.value));
+          }}
         />
+      </div>
+
+      <div className="field">
+        <label>Categoria</label>
+        <div className="category-grid" role="radiogroup" aria-label="Categoria spesa">
+          {CATEGORIES.map((def) => {
+            const Icon = CATEGORY_ICONS[def.id];
+            const isSelected = category === def.id;
+            return (
+              <button
+                key={def.id}
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                className={`category-option${isSelected ? ' selected' : ''}`}
+                style={isSelected ? { borderColor: def.color, background: `${def.color}1f` } : undefined}
+                onClick={() => {
+                  setCategory(def.id);
+                  setCategoryTouched(true);
+                }}
+              >
+                <span style={{ color: def.color, display: 'grid', placeItems: 'center' }}>
+                  <Icon />
+                </span>
+                {def.label}
+              </button>
+            );
+          })}
+        </div>
+        {!categoryTouched && category !== 'altro' && (
+          <p className="small-note" style={{ marginTop: 2 }}>
+            Categoria suggerita dalla descrizione: {categoryDef(category).label}
+          </p>
+        )}
       </div>
 
       <div className="field">
@@ -341,7 +384,7 @@ export function ExpenseForm({
       </div>
 
       {mode === 'percent' && (
-        <button type="button" className="btn btn-ghost btn-sm mb0" onClick={equalizePercents} style={{ marginBottom: 10 }}>
+        <button type="button" className="btn btn-teal btn-sm mb0" onClick={equalizePercents} style={{ marginBottom: 10 }}>
           <Sparkles /> Percentuali eque tra i selezionati
         </button>
       )}

@@ -1,3 +1,4 @@
+import { isExpenseCategory } from './categories.js';
 import type { Debt, Expense, Group, Member, SplitMode } from './types.js';
 
 export const AVATAR_COLORS = [
@@ -133,13 +134,14 @@ export function computeShares(expense: Expense, group: Group): Record<string, nu
   return allocateWeighted(expense.amountCents, Object.fromEntries(ids.map((id) => [id, Number(expense.shares[id]) || 0])));
 }
 
-export function validateExpense(expense: Pick<Expense, 'amountCents' | 'splitMode' | 'shares' | 'payerId'>, group: Group): string | null {
+export function validateExpense(expense: Pick<Expense, 'amountCents' | 'splitMode' | 'shares' | 'payerId' | 'category'>, group: Group): string | null {
   const ids = Object.keys(expense.shares);
   if (!ids.length) return 'Seleziona almeno una persona tra cui dividere la spesa.';
   if (!group.members.some((m) => m.id === expense.payerId)) return 'Seleziona chi ha pagato.';
   if (expense.amountCents <= 0) return 'Inserisci un importo maggiore di zero.';
   if (Math.round(expense.amountCents) !== expense.amountCents) return 'L’importo non è valido.';
   if (ids.some((id) => !group.members.some((m) => m.id === id))) return 'Tra i partecipanti c’è un membro non valido.';
+  if (expense.category && !isExpenseCategory(expense.category)) return 'Categoria non valida.';
 
   if (expense.splitMode === 'exact') {
     const sum = ids.reduce((s, id) => s + (Math.round(Number(expense.shares[id]) || 0)), 0);

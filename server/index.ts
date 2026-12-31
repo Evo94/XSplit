@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HttpError, Store } from './store.js';
+import { TursoPersistence } from './turso.js';
 
 export function createApp(store: Store): Express {
   const app = express();
@@ -126,10 +127,33 @@ export function createApp(store: Store): Express {
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  const store = new Store();
-  const app = createApp(store);
+  const persistence = TursoPersistence.fromEnv();
+  const store = new Store(persistence ? { persistence } : undefined);
   const port = Number(process.env.PORT ?? 3001);
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`XSplit server pronto su http://0.0.0.0:${port}`);
-  });
+
+  const shutdown = async (signal: string) => {
+    console.log(`[xsplit] ${signal} ricevuto, chiudo…`);
+    try {
+      await store.flush();
+    } catch {
+      /* ignore */
+    }
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+
+  const start = async () => {
+    if (persistence) {
+      await store.init();
+      console.log('[xsplit] Database Turso collegato, sync attiva per gruppi, membri e spese.');
+    } else {
+      console.log('[xsplit] Database locale JSON (imposta TURSO_DATABASE_URL per la sync online).');
+    }
+    const app = createApp(store);
+    app.listen(port, '0.0.0.0', () => {
+      console.log(`XSplit server pronto su http://0.0.0.0:${port}`);
+    });
+  };
+  void start();
 }

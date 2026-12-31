@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { categoryDef, isExpenseCategory, suggestCategory } from './categories.js';
 import {
   allocateEqual,
   allocateWeighted,
@@ -23,6 +24,7 @@ function expense(partial: Partial<Expense>): Expense {
     amountCents: 3000,
     payerId: 'a',
     date: '2026-01-01',
+    category: 'altro',
     splitMode: 'equal',
     shares: { a: 1, b: 1, c: 1 },
     createdAt: '2026-01-01T10:00:00.000Z',
@@ -170,12 +172,12 @@ describe('validateExpense', () => {
   };
 
   it('accepts a valid equal expense', () => {
-    expect(validateExpense({ amountCents: 1000, payerId: 'a', splitMode: 'equal', shares: { a: 1, b: 1 } }, group)).toBeNull();
+    expect(validateExpense({ amountCents: 1000, payerId: 'a', splitMode: 'equal', shares: { a: 1, b: 1 }, category: 'altro' as const }, group)).toBeNull();
   });
 
   it('rejects unbalanced exact amounts', () => {
     const error = validateExpense(
-      { amountCents: 1000, payerId: 'a', splitMode: 'exact', shares: { a: 400, b: 400 } },
+      { amountCents: 1000, payerId: 'a', splitMode: 'exact', shares: { a: 400, b: 400 }, category: 'altro' as const },
       group,
     );
     expect(error).toMatch(/somma/i);
@@ -183,7 +185,7 @@ describe('validateExpense', () => {
 
   it('rejects percentages that do not sum to 100', () => {
     const error = validateExpense(
-      { amountCents: 1000, payerId: 'a', splitMode: 'percent', shares: { a: 60, b: 60 } },
+      { amountCents: 1000, payerId: 'a', splitMode: 'percent', shares: { a: 60, b: 60 }, category: 'altro' as const },
       group,
     );
     expect(error).toMatch(/100%/);
@@ -191,9 +193,47 @@ describe('validateExpense', () => {
 
   it('rejects unknown payer', () => {
     const error = validateExpense(
-      { amountCents: 1000, payerId: 'zzz', splitMode: 'equal', shares: { a: 1 } },
+      { amountCents: 1000, payerId: 'zzz', splitMode: 'equal', shares: { a: 1 }, category: 'altro' as const },
       group,
     );
     expect(error).toBeTruthy();
+  });
+});
+
+describe('categories', () => {
+  it('recognizes valid category ids', () => {
+    expect(isExpenseCategory('ristorante')).toBe(true);
+    expect(isExpenseCategory('altro')).toBe(true);
+    expect(isExpenseCategory('boh')).toBe(false);
+    expect(isExpenseCategory(undefined)).toBe(false);
+  });
+
+  it('falls back to altro for unknown categories', () => {
+    expect(categoryDef('inesistente').id).toBe('altro');
+    expect(categoryDef(undefined).id).toBe('altro');
+  });
+
+  it('suggests categories from descriptions', () => {
+    expect(suggestCategory('Cena in pizzeria')).toBe('ristorante');
+    expect(suggestCategory('Spesa al supermercato')).toBe('alimentari');
+    expect(suggestCategory('Benzina e autostrada')).toBe('trasporto');
+    expect(suggestCategory('Hotel a Roma')).toBe('alloggio');
+    expect(suggestCategory('Bolletta della luce')).toBe('bollette');
+    expect(suggestCategory('Cinema e biglietti')).toBe('divertimento');
+    expect(suggestCategory('Qualcosa di ignoto')).toBe('altro');
+  });
+
+  it('validateExpense rejects an unknown category', () => {
+    const group: Group = {
+      id: 'g1', name: 'Test', currency: 'EUR', joinCode: 'ABC123',
+      createdAt: '2026-01-01T09:00:00.000Z',
+      members: [member('a', 'Anna', '2026-01-01T09:00:00.000Z')],
+      expenses: [],
+    };
+    const error = validateExpense(
+      { amountCents: 1000, payerId: 'a', splitMode: 'equal', shares: { a: 1 }, category: 'boh' as never },
+      group,
+    );
+    expect(error).toMatch(/categoria/i);
   });
 });

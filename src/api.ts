@@ -280,6 +280,7 @@ export class LocalProvider implements DataProvider {
     const expense: Expense = {
       ...input,
       description: input.description?.trim() || 'Spesa',
+      category: input.category ?? 'altro',
       date: input.date || todayISO(),
       id: makeId('e'),
       createdAt: now,
@@ -299,6 +300,7 @@ export class LocalProvider implements DataProvider {
     const expense: Expense = {
       ...input,
       description: input.description?.trim() || 'Spesa',
+      category: input.category ?? 'altro',
       date: input.date || todayISO(),
       id: expenseId,
       createdAt: group.expenses[idx].createdAt,

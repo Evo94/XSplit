@@ -1,5 +1,16 @@
 export type SplitMode = 'equal' | 'exact' | 'percent' | 'shares';
 
+export type ExpenseCategory =
+  | 'ristorante'
+  | 'alimentari'
+  | 'trasporto'
+  | 'alloggio'
+  | 'bollette'
+  | 'shopping'
+  | 'salute'
+  | 'divertimento'
+  | 'altro';
+
 export interface Member {
   id: string;
   name: string;
@@ -16,6 +27,7 @@ export interface Expense {
   payerId: string;
   /** ISO date (YYYY-MM-DD) */
   date: string;
+  category: ExpenseCategory;
   splitMode: SplitMode;
   /**
    * Keyed by participant member id.
@@ -69,6 +81,7 @@ export interface CreateExpenseInput {
   amountCents: number;
   payerId: string;
   date: string;
+  category?: ExpenseCategory;
   splitMode: SplitMode;
   shares: Record<string, number>;
 }

@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { DEFAULT_CATEGORY, isExpenseCategory } from '../shared/categories.js';
 import { colorForName, includeMembersInExpense, makeId, makeJoinCode, todayISO, validateExpense } from '../shared/money.js';
 import type {
   AddMemberInput,
@@ -23,14 +24,45 @@ interface Database {
   groups: Group[];
 }
 
+/** Pluggable persistence. The JSON-file backend is used locally/tests; Turso (libSQL) in production. */
+export interface GroupPersistence {
+  /** Load every group from the backing database (called once at startup). */
+  load(): Promise<Group[]>;
+  /** Persist a single group (and its members/expenses). Called on every mutation of that group. */
+  saveGroup(group: Group): Promise<void>;
+  /** Wait until all queued writes have been flushed. */
+  flush(): Promise<void>;
+}
+
+export interface StoreOptions {
+  file?: string;
+  persistence?: GroupPersistence;
+}
+
 export class Store extends EventEmitter {
   private db: Database;
   private readonly file: string;
+  private readonly persistence?: GroupPersistence;
 
-  constructor(file?: string) {
+  constructor(fileOrOptions?: string | StoreOptions) {
     super();
-    this.file = file ?? join(process.env.XSPLIT_DATA_DIR ?? join(process.cwd(), 'data'), 'xsplit.json');
-    this.db = this.load();
+    const options: StoreOptions =
+      typeof fileOrOptions === 'string' ? { file: fileOrOptions } : (fileOrOptions ?? {});
+    this.persistence = options.persistence;
+    this.file = options.file ?? join(process.env.XSPLIT_DATA_DIR ?? join(process.cwd(), 'data'), 'xsplit.json');
+    // With an async persistence backend the data arrives via init(); JSON file loads synchronously.
+    this.db = this.persistence ? { groups: [] } : this.load();
+  }
+
+  /** Loads data from the async persistence backend (Turso). No-op for the JSON file backend. */
+  async init(): Promise<void> {
+    if (!this.persistence) return;
+    this.db.groups = await this.persistence.load();
+  }
+
+  /** Waits until pending writes to the database have been flushed. */
+  async flush(): Promise<void> {
+    if (this.persistence) await this.persistence.flush();
   }
 
   private load(): Database {
@@ -43,7 +75,16 @@ export class Store extends EventEmitter {
     }
   }
 
-  private persist(): void {
+  private persist(group?: Group): void {
+    if (this.persistence) {
+      // Online DB: only the mutated group is written (a handful of row upserts, free-tier friendly).
+      if (group) {
+        void this.persistence.saveGroup(structuredClone(group)).catch((err) => {
+          console.error('[xsplit] Errore salvataggio su database:', err);
+        });
+      }
+      return;
+    }
     mkdirSync(dirname(this.file), { recursive: true });
     const tmp = `${this.file}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(this.db, null, 2), 'utf8');
@@ -122,7 +163,7 @@ export class Store extends EventEmitter {
       expenses: [],
     };
     this.db.groups.push(group);
-    this.persist();
+    this.persist(group);
     this.emitGroup(group);
     return { group: structuredClone(group), member: structuredClone(member) };
   }
@@ -138,7 +179,7 @@ export class Store extends EventEmitter {
       existing.active = true;
       existing.joinedAt = new Date().toISOString();
       existing.name = name;
-      this.persist();
+      this.persist(group);
       this.emitGroup(group);
       return { group: structuredClone(group), member: structuredClone(existing) };
     }
@@ -151,7 +192,7 @@ export class Store extends EventEmitter {
       active: true,
     };
     group.members.push(member);
-    this.persist();
+    this.persist(group);
     this.emitGroup(group);
     return { group: structuredClone(group), member: structuredClone(member) };
   }
@@ -171,7 +212,7 @@ export class Store extends EventEmitter {
       }
       member.active = patch.active;
     }
-    this.persist();
+    this.persist(group);
     this.emitGroup(group);
     return structuredClone(group);
   }
@@ -184,6 +225,7 @@ export class Store extends EventEmitter {
       amountCents: Number(input.amountCents),
       payerId: input.payerId,
       date: input.date || todayISO(),
+      category: isExpenseCategory(input.category) ? input.category : (input.category ?? DEFAULT_CATEGORY),
       splitMode: input.splitMode,
       shares: input.shares,
       createdAt: now,
@@ -198,7 +240,7 @@ export class Store extends EventEmitter {
     const group = this.findGroup(groupId);
     const expense = this.buildExpense(group, input);
     group.expenses.push(expense);
-    this.persist();
+    this.persist(group);
     this.emitGroup(group);
     return { group: structuredClone(group), expense: structuredClone(expense) };
   }
@@ -211,7 +253,7 @@ export class Store extends EventEmitter {
     // Keep original creation timestamp (relevant for late-joiner detection)
     expense.createdAt = group.expenses[idx].createdAt;
     group.expenses[idx] = expense;
-    this.persist();
+    this.persist(group);
     this.emitGroup(group);
     return { group: structuredClone(group), expense: structuredClone(expense) };
   }
@@ -221,7 +263,7 @@ export class Store extends EventEmitter {
     const before = group.expenses.length;
     group.expenses = group.expenses.filter((e) => e.id !== expenseId);
     if (group.expenses.length === before) throw new HttpError(404, 'Spesa non trovata.');
-    this.persist();
+    this.persist(group);
     this.emitGroup(group);
     return structuredClone(group);
   }
@@ -243,7 +285,7 @@ export class Store extends EventEmitter {
       }
     }
     if (count > 0) {
-      this.persist();
+      this.persist(group);
       this.emitGroup(group);
     }
     return structuredClone(group);

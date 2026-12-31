@@ -36,7 +36,9 @@ import {
   initials,
   simplifyDebts,
 } from '../shared/money.js';
-import type { CreateExpenseInput, Expense, Group, GroupSummary, Member, SplitMode } from '../shared/types.js';
+import { categoryDef } from '../shared/categories.js';
+import type { CreateExpenseInput, Expense, ExpenseCategory, Group, GroupSummary, Member, SplitMode } from '../shared/types.js';
+import { CATEGORY_ICONS, CategoryBadge, CategoryIconBox } from './components/categoryIcons.tsx';
 import { ExpenseForm } from './components/ExpenseForm.tsx';
 import { InviteSheet } from './components/InviteSheet.tsx';
 import { QrScanner } from './components/QrScanner.tsx';
@@ -272,7 +274,7 @@ function HomeScreen({
             <span>
               <strong>Modalità locale:</strong> i gruppi restano su questo dispositivo. Per condividere con altri telefoni, imposta
               l'indirizzo del server XSplit.
-              <button type="button" className="btn btn-ghost btn-sm" style={{ marginTop: 8 }} onClick={() => setServerOpen(true)}>
+              <button type="button" className="btn btn-amber btn-sm" style={{ marginTop: 8 }} onClick={() => setServerOpen(true)}>
                 Imposta server
               </button>
             </span>
@@ -330,10 +332,10 @@ function HomeScreen({
             />
           </div>
           <div className="flex-gap">
-            <button type="button" className="btn btn-primary" onClick={() => submitJoin(joinInput)}>
+            <button type="button" className="btn btn-teal" onClick={() => submitJoin(joinInput)}>
               <ArrowRight /> Entra
             </button>
-            <button type="button" className="btn" onClick={() => setScannerOpen(true)}>
+            <button type="button" className="btn btn-sky" onClick={() => setScannerOpen(true)}>
               <ScanLine /> Scansiona QR
             </button>
           </div>
@@ -636,6 +638,7 @@ function GroupScreen({
   const [lateOpen, setLateOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<Member | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
+  const [categoryFilter, setCategoryFilter] = useState<ExpenseCategory | 'all'>('all');
 
   useEffect(() => {
     let alive = true;
@@ -680,6 +683,25 @@ function GroupScreen({
       return b.createdAt.localeCompare(a.createdAt);
     });
   }, [group]);
+
+  const categoryTotals = useMemo(() => {
+    const totals = new Map<ExpenseCategory, number>();
+    for (const e of group?.expenses ?? []) {
+      const cat = categoryDef(e.category).id;
+      totals.set(cat, (totals.get(cat) ?? 0) + e.amountCents);
+    }
+    return [...totals.entries()]
+      .map(([id, cents]) => ({ def: categoryDef(id), cents }))
+      .sort((a, b) => b.cents - a.cents);
+  }, [group]);
+
+  const filteredExpenses = useMemo(
+    () =>
+      categoryFilter === 'all'
+        ? sortedExpenses
+        : sortedExpenses.filter((e) => categoryDef(e.category).id === categoryFilter),
+    [sortedExpenses, categoryFilter],
+  );
 
   const applyGroup = useCallback((g: Group) => setGroup(g), []);
 
@@ -815,7 +837,7 @@ function GroupScreen({
               <br />
               Includili per dividere anche con loro.
             </span>
-            <button type="button" className="btn btn-sm" onClick={() => setLateOpen(true)}>
+            <button type="button" className="btn btn-amber btn-sm" onClick={() => setLateOpen(true)}>
               Includi
             </button>
           </div>
@@ -837,7 +859,36 @@ function GroupScreen({
                 </div>
               </div>
             )}
-            {sortedExpenses.map((expense) => {
+            {sortedExpenses.length > 0 && categoryTotals.length > 1 && (
+              <div className="filter-row" role="tablist" aria-label="Filtra per categoria">
+                <button
+                  type="button"
+                  className={`chip${categoryFilter === 'all' ? ' selected' : ''}`}
+                  onClick={() => setCategoryFilter('all')}
+                >
+                  Tutte
+                </button>
+                {categoryTotals.map(({ def }) => {
+                  const Icon = CATEGORY_ICONS[def.id];
+                  const count = sortedExpenses.filter((e) => categoryDef(e.category).id === def.id).length;
+                  return (
+                    <button
+                      key={def.id}
+                      type="button"
+                      className={`chip${categoryFilter === def.id ? ' selected' : ''}`}
+                      style={categoryFilter === def.id ? { background: def.color, borderColor: def.color } : undefined}
+                      onClick={() => setCategoryFilter(def.id)}
+                    >
+                      <Icon /> {def.label} · {count}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {sortedExpenses.length > 0 && filteredExpenses.length === 0 && (
+              <div className="empty">Nessuna spesa in questa categoria.</div>
+            )}
+            {filteredExpenses.map((expense) => {
               const payer = memberById(group, expense.payerId);
               const participants = group.members.filter((m) => m.id in expense.shares);
               const late = getLateJoiners(group, expense);
@@ -852,13 +903,14 @@ function GroupScreen({
                   className="expense-row"
                   onClick={() => setExpenseForm({ expense })}
                 >
-                  {payer ? <Avatar member={payer} /> : <div className="avatar" style={{ background: '#c7cbe0' }}>?</div>}
+                  {payer ? <CategoryIconBox category={expense.category} /> : <div className="avatar" style={{ background: '#c7cbe0' }}>?</div>}
                   <div className="expense-main">
                     <div className="expense-desc">{expense.description}</div>
                     <div className="expense-sub">
                       <span>{formatShortDate(expense.date)}</span>
                       <span>· pagata da {payer?.name ?? '?'}</span>
                       <span className="tag">{MODE_LABELS[expense.splitMode]}</span>
+                      <CategoryBadge category={expense.category} />
                       {late.length > 0 && (
                         <span className="tag warn">
                           <UserPlus /> {late.length} nuovi non inclusi
@@ -913,6 +965,32 @@ function GroupScreen({
                 </div>
               );
             })}
+
+            {categoryTotals.length > 0 && (
+              <>
+                <h2 className="section-title">Spese per categoria</h2>
+                <div className="card" style={{ paddingBottom: 6 }}>
+                  {categoryTotals.map(({ def, cents }) => {
+                    const Icon = CATEGORY_ICONS[def.id];
+                    const pct = categoryTotals[0] ? Math.round((cents / categoryTotals[0].cents) * 100) : 0;
+                    return (
+                      <div key={def.id} className="cat-bar-row">
+                        <div className="cat-bar-head">
+                          <span className="cat-icon" style={{ width: 28, height: 28, borderRadius: 9, background: `${def.color}26`, color: def.color, display: 'grid', placeItems: 'center' }}>
+                            <Icon style={{ width: 15, height: 15 }} />
+                          </span>
+                          <span>{def.label}</span>
+                          <span className="cat-bar-amt">{formatMoney(cents, group.currency)}</span>
+                        </div>
+                        <div className="cat-bar-track">
+                          <div className="cat-bar-fill" style={{ width: `${pct}%`, background: def.color }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
 
             <h2 className="section-title">Saldo di ogni membro</h2>
             {[...group.members]
@@ -992,7 +1070,7 @@ function GroupScreen({
         </button>
       )}
       {tab === 'members' && (
-        <button type="button" className="fab" onClick={() => setInviteOpen(true)}>
+        <button type="button" className="fab fab-pink" onClick={() => setInviteOpen(true)}>
           <QrCode /> Invita membri
         </button>
       )}
@@ -1163,7 +1241,7 @@ function MembersTab({
                 <span>
                   {m.name} non è nelle ultime <strong>{missing} spese</strong> (decisioni prese prima del suo ingresso).
                 </span>
-                <button type="button" className="btn btn-sm" onClick={() => onIncludeMember(m)}>
+                <button type="button" className="btn btn-amber btn-sm" onClick={() => onIncludeMember(m)}>
                   Includi
                 </button>
               </div>
@@ -1288,7 +1366,7 @@ function LateJoinersSheet({
           </button>
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn-amber"
             disabled={busy || selected.size === 0}
             onClick={() => {
               void (async () => {

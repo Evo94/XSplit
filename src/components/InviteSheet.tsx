@@ -85,12 +85,12 @@ export function InviteSheet({ group, onClose, onToast }: { group: Group; onClose
 
       <div className="section-label" style={{ marginTop: 16 }}>oppure codice gruppo</div>
       <div className="join-code">{group.joinCode}</div>
-      <button type="button" className="btn btn-block" onClick={() => void copyText(group.joinCode, 'code')}>
+      <button type="button" className="btn btn-sky btn-block" onClick={() => void copyText(group.joinCode, 'code')}>
         {copied === 'code' ? <Check /> : <Copy />} {copied === 'code' ? 'Codice copiato' : 'Copia codice'}
       </button>
 
       <div className="invite-methods">
-        <button type="button" className="btn btn-primary btn-block" onClick={() => void share()}>
+        <button type="button" className="btn btn-pink btn-block" onClick={() => void share()}>
           <Share2 /> Condividi invito
         </button>
         {link && (
