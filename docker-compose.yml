@@ -1,0 +1,17 @@
+# XSplit — deploy con Docker Compose
+# Uso:  cp .env.example .env && $EDITOR .env && docker compose up -d --build
+services:
+  xsplit:
+    build: .
+    image: xsplit:latest
+    container_name: xsplit
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PORT: "3001"
+    ports:
+      - "${PORT:-3001}:3001"
+    # Usato solo senza Turso (modalità JSON locale): persiste i dati su disco.
+    volumes:
+      - ./data:/app/data

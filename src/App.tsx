@@ -1,7 +1,10 @@
 import {
   AlertTriangle,
   ArrowRight,
+  Bell,
+  BellOff,
   ChevronLeft,
+  History,
   Pencil,
   Plus,
   QrCode,
@@ -25,6 +28,7 @@ import {
   type DataProvider,
 } from './api.js';
 import { extractCode, getMemberId, getSavedName, setMemberId, setSavedName } from './identity.js';
+import { isPushEnabledFor, pushSupported, subscribeToGroupPush, unsubscribeFromGroupPush } from './push.js';
 import {
   computeShares,
   formatDate,
@@ -636,6 +640,9 @@ function GroupScreen({
   const [expenseForm, setExpenseForm] = useState<{ expense?: Expense } | null>(null);
   const [identityOpen, setIdentityOpen] = useState(false);
   const [lateOpen, setLateOpen] = useState(false);
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState<boolean>(() => isPushEnabledFor(groupId));
+  const [pushBusy, setPushBusy] = useState(false);
   const [renameTarget, setRenameTarget] = useState<Member | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<ExpenseCategory | 'all'>('all');
@@ -795,6 +802,9 @@ function GroupScreen({
           <ChevronLeft />
         </button>
         <h1>{group.name}</h1>
+        <button type="button" className="icon-btn" onClick={() => setActivityOpen(true)} aria-label="Attività recenti">
+          <History />
+        </button>
         <button type="button" className="icon-btn" onClick={() => setInviteOpen(true)} aria-label="Invita membri">
           <QrCode />
         </button>
@@ -823,6 +833,65 @@ function GroupScreen({
                   : 'Sei in pari con il gruppo'}
             </span>
             <div className="amt">{myBalance === 0 ? formatMoney(0, group.currency) : formatMoney(Math.abs(myBalance), group.currency)}</div>
+          </div>
+        )}
+
+        {provider.mode === 'remote' && pushSupported() && (
+          <div className="person-row" style={{ marginBottom: 14 }}>
+            <div className="cat-icon" style={{ background: 'var(--c-pink-soft)', color: 'var(--c-pink-2)' }}>
+              {pushEnabled ? <Bell /> : <BellOff />}
+            </div>
+            <div className="person-main">
+              <div className="person-name">Notifiche push</div>
+              <div className="person-sub">Avvisami quando qualcuno aggiunge una spesa</div>
+            </div>
+            {pushEnabled ? (
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={pushBusy}
+                onClick={() => {
+                  void (async () => {
+                    setPushBusy(true);
+                    try {
+                      await unsubscribeFromGroupPush(groupId);
+                      setPushEnabled(false);
+                      onToast('Notifiche disattivate per questo gruppo');
+                    } finally {
+                      setPushBusy(false);
+                    }
+                  })();
+                }}
+              >
+                Disattiva
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-pink btn-sm"
+                disabled={pushBusy}
+                onClick={() => {
+                  void (async () => {
+                    if (!myMemberId) {
+                      setIdentityOpen(true);
+                      return;
+                    }
+                    setPushBusy(true);
+                    try {
+                      await subscribeToGroupPush(groupId, myMemberId);
+                      setPushEnabled(true);
+                      onToast('Notifiche attivate per questo gruppo');
+                    } catch (e) {
+                      onToast(e instanceof Error ? e.message : 'Errore attivazione notifiche.');
+                    } finally {
+                      setPushBusy(false);
+                    }
+                  })();
+                }}
+              >
+                <Bell /> {pushBusy ? 'Attivo…' : 'Attiva'}
+              </button>
+            )}
           </div>
         )}
 
@@ -1076,6 +1145,8 @@ function GroupScreen({
       )}
 
       {inviteOpen && <InviteSheet group={group} onClose={() => setInviteOpen(false)} onToast={onToast} />}
+
+      {activityOpen && <ActivitySheet group={group} onClose={() => setActivityOpen(false)} />}
 
       {expenseForm && (
         <ExpenseForm
@@ -1488,6 +1559,71 @@ function RenameSheet({
         <label htmlFor="rename-input">Nome</label>
         <input id="rename-input" className="input" value={name} onChange={(e) => setName(e.target.value)} />
       </div>
+    </Sheet>
+  );
+}
+
+
+function formatDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('it-IT', {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(d);
+}
+
+function ActivitySheet({ group, onClose }: { group: Group; onClose: () => void }) {
+  const events = useMemo(() => {
+    type Ev = { at: string; icon: 'expense' | 'join'; text: string; member?: Member; amountCents?: number };
+    const list: Ev[] = [];
+    const creatorId = group.members[0]?.id;
+    for (const m of group.members) {
+      if (m.id === creatorId) continue;
+      list.push({ at: m.joinedAt, icon: 'join', member: m, text: `${m.name} si è unito al gruppo` });
+    }
+    for (const e of group.expenses) {
+      const payer = group.members.find((m) => m.id === e.payerId);
+      const verb = e.createdAt === e.updatedAt ? 'ha aggiunto' : 'ha aggiornato';
+      list.push({
+        at: e.updatedAt,
+        icon: 'expense',
+        member: payer,
+        amountCents: e.amountCents,
+        text: `${payer?.name ?? 'Qualcuno'} ${verb} «${e.description}»`,
+      });
+    }
+    return list.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 25);
+  }, [group]);
+
+  return (
+    <Sheet title="Attività recenti" onClose={onClose}>
+      {events.length === 0 && <p className="hint" style={{ marginTop: 0 }}>Nessuna attività recente in questo gruppo.</p>}
+      <div style={{ display: 'grid', gap: 10 }}>
+        {events.map((ev, i) => (
+          <div key={i} className="person-row" style={{ marginBottom: 0 }}>
+            {ev.member ? (
+              <Avatar member={ev.member} size="sm" />
+            ) : (
+              <Avatar member={{ id: 'x', name: '?', color: '#94a3b8', joinedAt: '', active: true }} size="sm" />
+            )}
+            <div className="person-main">
+              <div style={{ fontWeight: 700, fontSize: 14.5 }}>{ev.text}</div>
+              <div className="person-sub">{formatDateTime(ev.at)}</div>
+            </div>
+            {ev.amountCents !== undefined && (
+              <div className="person-amt">{formatMoney(ev.amountCents, group.currency)}</div>
+            )}
+            {ev.icon === 'join' && <UserPlus style={{ color: 'var(--brand)', width: 18, height: 18 }} />}
+          </div>
+        ))}
+      </div>
+      <p className="small-note" style={{ marginTop: 12 }}>
+        Per ricevere un avviso sul telefono quando arriva una spesa, attiva le <strong>notifiche push</strong> qui sopra nella
+        pagina del gruppo.
+      </p>
     </Sheet>
   );
 }

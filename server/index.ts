@@ -4,14 +4,16 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HttpError, Store } from './store.js';
+import { formatMoney } from '../shared/money.js';
+import { createPushServiceFromEnv, type PushService } from './push.js';
 import { TursoPersistence } from './turso.js';
 
-export function createApp(store: Store): Express {
+export function createApp(store: Store, push?: PushService): Express {
   const app = express();
   app.use(cors());
   app.use(express.json({ limit: '1mb' }));
 
-  const wrap = (fn: (req: Request, res: Response) => void | Promise<void>) =>
+  const wrap = (fn: (req: Request, res: Response) => unknown) =>
     (req: Request, res: Response, next: NextFunction) => {
       try {
         const result = fn(req, res);
@@ -24,6 +26,13 @@ export function createApp(store: Store): Express {
   const param = (req: Request, name: string): string => {
     const value = req.params[name];
     return Array.isArray(value) ? value[0] : value;
+  };
+
+  const notifyGroup = (groupId: string, excludeMemberId: string | null, title: string, body: string) => {
+    if (!push) return;
+    void push.notify(groupId, excludeMemberId, title, body, `/groups/${groupId}`).catch((err) => {
+      console.error('[xsplit] Errore notifica push:', err);
+    });
   };
 
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
@@ -67,7 +76,10 @@ export function createApp(store: Store): Express {
   }));
 
   app.post('/api/groups/:groupId/members', wrap((req, res) => {
-    res.status(201).json(store.addMember(param(req, 'groupId'), req.body ?? {}));
+    const groupId = param(req, 'groupId');
+    const result = store.addMember(groupId, req.body ?? {});
+    notifyGroup(groupId, result.member.id, 'Nuovo membro', `${result.member.name} si è unito al gruppo «${result.group.name}»`);
+    res.status(201).json(result);
   }));
 
   app.patch('/api/groups/:groupId/members/:memberId', wrap((req, res) => {
@@ -75,19 +87,85 @@ export function createApp(store: Store): Express {
   }));
 
   app.post('/api/groups/:groupId/expenses', wrap((req, res) => {
-    res.status(201).json(store.createExpense(param(req, 'groupId'), req.body ?? {}));
+    const groupId = param(req, 'groupId');
+    const result = store.createExpense(groupId, req.body ?? {});
+    const payer = result.group.members.find((m) => m.id === result.expense.payerId);
+    notifyGroup(
+      groupId,
+      result.expense.payerId,
+      'Nuova spesa',
+      `${payer?.name ?? 'Qualcuno'} ha aggiunto «${result.expense.description}» (${formatMoney(result.expense.amountCents, result.group.currency)})`,
+    );
+    res.status(201).json(result);
   }));
 
   app.put('/api/groups/:groupId/expenses/:expenseId', wrap((req, res) => {
-    res.json(store.updateExpense(param(req, 'groupId'), param(req, 'expenseId'), req.body ?? {}));
+    const groupId = param(req, 'groupId');
+    const result = store.updateExpense(groupId, param(req, 'expenseId'), req.body ?? {});
+    const payer = result.group.members.find((m) => m.id === result.expense.payerId);
+    notifyGroup(
+      groupId,
+      result.expense.payerId,
+      'Spesa aggiornata',
+      `${payer?.name ?? 'Qualcuno'} ha modificato «${result.expense.description}» (${formatMoney(result.expense.amountCents, result.group.currency)})`,
+    );
+    res.json(result);
   }));
 
   app.delete('/api/groups/:groupId/expenses/:expenseId', wrap((req, res) => {
-    res.json({ group: store.deleteExpense(param(req, 'groupId'), param(req, 'expenseId')) });
+    const groupId = param(req, 'groupId');
+    const expenseId = param(req, 'expenseId');
+    const before = store.getGroupById(groupId).expenses.find((e) => e.id === expenseId);
+    const result = store.deleteExpense(groupId, expenseId);
+    if (before) {
+      const payer = result.members.find((m) => m.id === before.payerId);
+      notifyGroup(
+        groupId,
+        before.payerId,
+        'Spesa eliminata',
+        `${payer?.name ?? 'Qualcuno'} ha eliminato «${before.description}»`,
+      );
+    }
+    res.json({ group: result });
   }));
 
   app.post('/api/groups/:groupId/expenses/include', wrap((req, res) => {
     res.json({ group: store.bulkInclude(param(req, 'groupId'), req.body ?? {}) });
+  }));
+
+  app.get('/api/push/pubkey', (_req, res) => {
+    res.json({ publicKey: push?.publicKey() ?? null });
+  });
+
+  app.post('/api/push/subscribe', wrap(async (req, res) => {
+    if (!push) return res.status(503).json({ error: 'Notifiche push non configurate sul server.' });
+    const body = (req.body ?? {}) as {
+      groupId?: string;
+      memberId?: string;
+      subscription?: { endpoint?: string; keys?: { p256dh?: string; auth?: string } };
+    };
+    const endpoint = body.subscription?.endpoint;
+    const p256dh = body.subscription?.keys?.p256dh;
+    const auth = body.subscription?.keys?.auth;
+    if (!body.groupId || !endpoint || !p256dh || !auth) {
+      return res.status(400).json({ error: 'Sottoscrizione push non valida.' });
+    }
+    store.getGroupById(body.groupId); // 404 se il gruppo non esiste
+    await push.subscribe({
+      endpoint,
+      groupId: body.groupId,
+      memberId: body.memberId ?? null,
+      keys: { p256dh, auth },
+    });
+    res.status(201).json({ ok: true });
+  }));
+
+  app.post('/api/push/unsubscribe', wrap(async (req, res) => {
+    if (!push) return res.status(503).json({ error: 'Notifiche push non configurate sul server.' });
+    const body = (req.body ?? {}) as { endpoint?: string; groupId?: string };
+    if (!body.endpoint) return res.status(400).json({ error: 'Endpoint mancante.' });
+    await push.unsubscribe(body.endpoint, body.groupId);
+    res.json({ ok: true });
   }));
 
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Endpoint non trovato.' }));
@@ -150,7 +228,14 @@ if (isMain) {
     } else {
       console.log('[xsplit] Database locale JSON (imposta TURSO_DATABASE_URL per la sync online).');
     }
-    const app = createApp(store);
+    const push = createPushServiceFromEnv();
+    await push.init();
+    console.log(
+      push.enabled
+        ? '[xsplit] Notifiche push attive (VAPID configurate).'
+        : '[xsplit] Notifiche push disattivate (imposta VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY per attivarle).',
+    );
+    const app = createApp(store, push);
     app.listen(port, '0.0.0.0', () => {
       console.log(`XSplit server pronto su http://0.0.0.0:${port}`);
     });

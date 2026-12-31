@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "XSplit — dividi le spese tra amici su Web e Android",
+  "description": "XSplit \u2014 dividi le spese tra amici su Web e Android",
   "scripts": {
     "dev": "concurrently -n api,web -c cyan,magenta \"npm:dev:api\" \"npm:dev:web\"",
     "dev:api": "tsx watch server/index.ts",
@@ -15,7 +15,8 @@
     "test": "vitest run",
     "android:add": "cap add android",
     "android:sync": "npm run build && cap sync android",
-    "android:open": "cap open android"
+    "android:open": "cap open android",
+    "push:keys": "web-push generate-vapid-keys"
   },
   "dependencies": {
     "@capacitor/android": "^7.4.4",
@@ -28,7 +29,8 @@
     "lucide-react": "^0.475.0",
     "qrcode": "^1.5.4",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
     "@capacitor/cli": "^7.4.4",
@@ -39,6 +41,7 @@
     "@types/react": "^19.0.8",
     "@types/react-dom": "^19.0.3",
     "@types/supertest": "^6.0.2",
+    "@types/web-push": "^3.6.4",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
     "supertest": "^7.0.0",

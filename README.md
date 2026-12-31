@@ -19,6 +19,7 @@ Crea un gruppo, invita chi vuoi con **link, QR code o codice a 6 caratteri**, re
 - **Nuovi membri inclusi a posteriori**: l'app segnala le spese precedenti che escludono chi è arrivato dopo e permette di includerlo con un tocco (automaticamente per le spese eque, manualmente per quelle personalizzate).
 - **Saldi chiari**: banner personale ("gli altri ti devono €X" / "devi €X"), elenco debiti semplificato ("Anna → Marco €12") calcolato con il minimo numero di bonifici, saldo per membro.
 - **Gestione membri**: rinomina, disattiva/riattiva senza perdere la cronologia, seleziona «chi sei» al primo accesso.
+- **Notifiche push** (Web Push/VAPID): quando qualcuno aggiunge, modifica o elimina una spesa — o un nuovo membro entra nel gruppo — gli altri dispositivi ricevono un avviso. In più, la scheda **Attività recenti** (icona storia nella pagina del gruppo) mostra la cronologia eventi.
 - **PWA installabile** su Android/iPhone dal browser, più **app Android nativa** (Capacitor) con scanner QR da fotocamera.
 - **Limiti di privacy semplici**: nessun account; l'identità è un nome scelto e salvato sul dispositivo, chiunque abbia link/codice può entrare.
 
@@ -69,6 +70,54 @@ quote di divisione e categorie — sono sincronizzati nel cloud.
 server (i dati restano in memoria), e ogni modifica scrive nel database solo il
 gruppo interessato (un batch transazionale di pochi upsert). Con un uso reale
 tra amici si consuma una frazione delle scritture/letture mensili del piano free.
+
+## 🚀 Deploy in produzione (server sempre acceso)
+
+### Opzione A — Docker (consigliata)
+
+```bash
+cp .env.example .env        # imposta TURSO_DATABASE_URL, TURSO_AUTH_TOKEN e chiavi VAPID
+npm run push:keys           # genera VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY da incollare in .env
+docker compose up -d --build
+docker compose logs -f      # verifica: "Database Turso collegato" + "Notifiche push attive"
+```
+
+Il container pubblica la porta `${PORT:-3001}` e si riavvia da solo (`restart: unless-stopped`).
+Aggiornamenti: `git pull && docker compose up -d --build`.
+
+### Opzione B — systemd su VPS (senza Docker)
+
+```bash
+sudo useradd --system --home /opt/xsplit --shell /usr/sbin/nologin xsplit
+sudo mkdir -p /opt/xsplit/data && sudo chown -R xsplit:xsplit /opt/xsplit
+sudo -u xsplit bash -c 'cd /opt/xsplit && git clone <URL-REPO> .'
+cd /opt/xsplit && cp .env.example .env   # compila Turso + VAPID
+sudo -u xsplit bash -c 'cd /opt/xsplit && npm ci && npm run build && npm run build:server'
+sudo cp deploy/xsplit.service /etc/systemd/system/xsplit.service
+sudo systemctl daemon-reload && sudo systemctl enable --now xsplit
+sudo systemctl status xsplit            # aggiornamenti futuri: sudo bash deploy/deploy.sh
+```
+
+> Nel file di unit, `ExecStart=/usr/bin/node`: se il tuo Node è altrove, correggi con `which node`.
+
+### HTTPS (raccomandato, necessario per PWA e push)
+
+Installazione PWA e notifiche push richiedono un contesto sicuro (HTTPS, oppure
+localhost). Metti XSplit dietro un reverse proxy con certificato automatico, es. **Caddy**:
+
+```
+xsplit.tuodominio.it {
+    reverse_proxy 127.0.0.1:3001
+}
+```
+
+### Chiavi VAPID (notifiche push)
+
+```bash
+npm run push:keys   # stampa pubblico/privato da mettere in .env — NON rigenerarle dopo averle usate
+```
+
+Le chiavi devono restare **stabili**: se cambiano, i dispositivi dovranno riattivare le notifiche.
 
 ### PWA
 
